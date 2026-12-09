@@ -641,3 +641,21 @@ export function calculateWheelCoins(
   if (autoCare) return 0;
   return Math.max(12, Math.round(distanceMeters * 0.7 + sweetSpotHits * 1.4));
 }
+
+export function calculateForageMultiplier(carrying: number): number {
+  if (carrying <= 1) return 1.0;
+  if (carrying === 2) return 1.25;
+  if (carrying === 3) return 1.5;
+  if (carrying === 4) return 1.85;
+  return 2.25;
+}
+
+export function calculateForageCoins(
+  score: number,
+  treatsCollected: number,
+  autoCare: boolean
+): number {
+  if (autoCare) return 0;
+  if (treatsCollected <= 0 && score <= 0) return 8;
+  return Math.max(12, Math.round(score * 0.42 + treatsCollected * 1.5));
+}

@@ -17,6 +17,7 @@ export function createDefaultSave(): GameSaveData {
     },
     petStreak: 0,
     bestWheelDistance: 0,
+    bestForageScore: 0,
     activeWallpaper: 'wp_oat_linen',
     activeFloor: 'fl_warm_oak',
     activeWallArt: 'art_sun_hills',

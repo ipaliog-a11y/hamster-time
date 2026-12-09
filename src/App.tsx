@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionDock } from './components/ActionDock';
 import { AdoptionModal } from './components/AdoptionModal';
 import { DecorateBar } from './components/DecorateBar';
+import { ForageMiniGameHud } from './components/ForageMiniGameHud';
 import { HugModeHud } from './components/HugModeHud';
 import { BagTab, InventoryDrawer } from './components/InventoryDrawer';
 import { LightingPopover } from './components/LightingPopover';
@@ -17,6 +18,7 @@ import { cozyAudio } from './game/audio';
 import {
   CATALOG_BY_ID,
   CATALOG_ITEMS,
+  calculateForageCoins,
   calculateWheelCoins,
   getItemVariant,
 } from './game/catalog';
@@ -25,6 +27,7 @@ import {
   CameraMode,
   CatalogItem,
   FloatingToast,
+  ForageGameState,
   GameSaveData,
   HamsterBreedId,
   InteractionMode,
@@ -35,6 +38,7 @@ import {
 import { HamsterRoomEngine } from './three/roomScene';
 
 const WHEEL_GAME_DURATION = 18;
+const FORAGE_GAME_DURATION = 25;
 
 const INITIAL_WHEEL_STATE: WheelGameState = {
   active: false,
@@ -43,6 +47,20 @@ const INITIAL_WHEEL_STATE: WheelGameState = {
   speed: 0,
   distanceMeters: 0,
   sweetSpotHits: 0,
+  finished: false,
+  coinsEarned: 0,
+};
+
+const INITIAL_FORAGE_STATE: ForageGameState = {
+  active: false,
+  timeLeft: FORAGE_GAME_DURATION,
+  duration: FORAGE_GAME_DURATION,
+  carrying: 0,
+  maxCarry: 5,
+  carriedPoints: 0,
+  bankedScore: 0,
+  treatsCollected: 0,
+  goldenCollected: 0,
   finished: false,
   coinsEarned: 0,
 };
@@ -65,8 +83,9 @@ export default function App() {
   const [placingVariantId, setPlacingVariantId] = useState<string | undefined>(undefined);
   const [selectedPlaced, setSelectedPlaced] = useState<PlacedItem | null>(null);
 
-  // Wheel mini-game state
+  // Wheel & Seed Rush mini-game state
   const [wheelGame, setWheelGame] = useState<WheelGameState>(INITIAL_WHEEL_STATE);
+  const [forageGame, setForageGame] = useState<ForageGameState>(INITIAL_FORAGE_STATE);
 
   // Subtle floating toast feedback
   const [toast, setToast] = useState<FloatingToast | null>(null);
@@ -80,6 +99,8 @@ export default function App() {
   saveRef.current = save;
   const wheelGameRef = useRef(wheelGame);
   wheelGameRef.current = wheelGame;
+  const forageGameRef = useRef(forageGame);
+  forageGameRef.current = forageGame;
   const isNightRef = useRef(isNight);
   isNightRef.current = isNight;
   const lastSavedAtRef = useRef(0);
@@ -108,6 +129,7 @@ export default function App() {
     save.coins,
     save.petStreak,
     save.bestWheelDistance,
+    save.bestForageScore,
     save.activeWallpaper,
     save.activeFloor,
     save.activeWallArt,
@@ -255,6 +277,36 @@ export default function App() {
             lighting: { ...prev.lighting, lampMode: next },
           }));
           showToast(next === 'on' ? 'Room lamps switched on' : 'Room lamps switched off', 'amber');
+        },
+        onForageCollected: (points, isGolden, carrying, maxCarry) => {
+          const prev = forageGameRef.current;
+          if (!prev.active || prev.finished) return;
+          const next: ForageGameState = {
+            ...prev,
+            carrying,
+            maxCarry,
+            carriedPoints: prev.carriedPoints + points,
+            treatsCollected: prev.treatsCollected + 1,
+            goldenCollected: prev.goldenCollected + (isGolden ? 1 : 0),
+          };
+          forageGameRef.current = next;
+          setForageGame(next);
+          if (isGolden) {
+            showToast(`Golden snack! +${points} pts in cheeks!`, 'amber');
+          }
+        },
+        onForageBanked: (bankedPoints, count) => {
+          const prev = forageGameRef.current;
+          if (!prev.active || prev.finished) return;
+          const next: ForageGameState = {
+            ...prev,
+            carrying: 0,
+            carriedPoints: 0,
+            bankedScore: prev.bankedScore + bankedPoints,
+          };
+          forageGameRef.current = next;
+          setForageGame(next);
+          showToast(`Stashed ${count} treat${count === 1 ? '' : 's'} for +${bankedPoints} pts!`, 'sage');
         },
         onGridPlaceCommit: (itemId, gridX, gridZ, rotation, movingInstanceId, variantId) => {
           setSave((prev) => {
@@ -520,6 +572,90 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [wheelGame.active, wheelGame.finished]);
 
+  // ==================== SEED RUSH (FORAGING) MINI-GAME LOGIC ====================
+
+  const startForageGame = useCallback(() => {
+    setActiveDrawer('none');
+    setPlacingItemId(null);
+    setSelectedPlaced(null);
+    setInteractionMode('forage_game');
+    const nextForage: ForageGameState = {
+      ...INITIAL_FORAGE_STATE,
+      active: true,
+    };
+    forageGameRef.current = nextForage;
+    setForageGame(nextForage);
+    engineRef.current?.enterForageGame();
+    cozyAudio.playHappyChirp(2);
+  }, []);
+
+  const handleExitForageGame = useCallback(() => {
+    engineRef.current?.exitForageGame();
+    forageGameRef.current = INITIAL_FORAGE_STATE;
+    setForageGame(INITIAL_FORAGE_STATE);
+    setInteractionMode('care');
+    setCameraMode('room');
+  }, []);
+
+  useEffect(() => {
+    if (!forageGame.active || forageGame.finished) return;
+    let last = performance.now();
+    const id = window.setInterval(() => {
+      const prev = forageGameRef.current;
+      if (!prev.active || prev.finished) return;
+
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+
+      const nextTime = Math.max(0, prev.timeLeft - dt);
+      if (nextTime <= 0) {
+        // Fair cozy finish: auto-bank any remaining cheek treats at 0.5x
+        const partialBonus = Math.round(prev.carriedPoints * 0.5);
+        const finalScore = prev.bankedScore + partialBonus;
+        const coinsEarned = calculateForageCoins(
+          finalScore,
+          prev.treatsCollected,
+          saveRef.current.autoCare
+        );
+        if (coinsEarned > 0) cozyAudio.playCoinChime(true);
+        else cozyAudio.playHappyChirp(3);
+
+        const finishedState: ForageGameState = {
+          ...prev,
+          timeLeft: 0,
+          carrying: 0,
+          carriedPoints: 0,
+          bankedScore: finalScore,
+          finished: true,
+          coinsEarned,
+        };
+        forageGameRef.current = finishedState;
+        setForageGame(finishedState);
+        setSave((s) => ({
+          ...s,
+          coins: s.coins + coinsEarned,
+          bestForageScore: Math.max(s.bestForageScore, finalScore),
+          stats: {
+            ...s.stats,
+            happiness: Math.min(100, s.stats.happiness + 15),
+            hunger: Math.min(100, s.stats.hunger + 12),
+            sleepiness: Math.min(100, s.stats.sleepiness + 6),
+          },
+        }));
+        return;
+      }
+
+      const nextState: ForageGameState = {
+        ...prev,
+        timeLeft: nextTime,
+      };
+      forageGameRef.current = nextState;
+      setForageGame(nextState);
+    }, 50);
+    return () => window.clearInterval(id);
+  }, [forageGame.active, forageGame.finished]);
+
   // ==================== HANDLERS ====================
 
   const totalTreats = useMemo(
@@ -747,12 +883,22 @@ export default function App() {
       if (e.code === 'Space' && wheelGame.active && !wheelGame.finished) {
         e.preventDefault();
         handleWheelSprintTap();
+      } else if (e.code === 'Space' && forageGame.active && !forageGame.finished) {
+        e.preventDefault();
+        engineRef.current?.commandForageNearest();
+      } else if ((e.key === 'b' || e.key === 'B') && forageGame.active && !forageGame.finished) {
+        engineRef.current?.commandForageBank();
       } else if (e.key === 'r' || e.key === 'R') {
         if (interactionMode === 'decorate' && placingItemId) {
           handleRotatePlacing();
         }
       } else if (e.key === 'h' || e.key === 'H') {
-        if (saveRef.current.adopted && !wheelGame.active && interactionMode !== 'hug') {
+        if (
+          saveRef.current.adopted &&
+          !wheelGame.active &&
+          !forageGame.active &&
+          interactionMode !== 'hug'
+        ) {
           setDockCollapsed((c) => !c);
         }
       } else if (e.key === 'Escape') {
@@ -767,6 +913,8 @@ export default function App() {
           handleExitDecorate();
         } else if (wheelGame.active) {
           handleExitWheelGame();
+        } else if (forageGame.active) {
+          handleExitForageGame();
         }
       }
     };
@@ -775,6 +923,8 @@ export default function App() {
   }, [
     wheelGame.active,
     wheelGame.finished,
+    forageGame.active,
+    forageGame.finished,
     interactionMode,
     placingItemId,
     activeDrawer,
@@ -782,6 +932,7 @@ export default function App() {
     handleRotatePlacing,
     handleExitDecorate,
     handleExitWheelGame,
+    handleExitForageGame,
     handleExitHug,
   ]);
 
@@ -946,6 +1097,17 @@ export default function App() {
               onPlayAgain={startWheelGame}
               onExit={handleExitWheelGame}
             />
+          ) : forageGame.active ? (
+            <ForageMiniGameHud
+              hamsterName={save.name}
+              game={forageGame}
+              bestScore={save.bestForageScore}
+              autoCare={save.autoCare}
+              onNearestTreat={() => engineRef.current?.commandForageNearest()}
+              onBankStash={() => engineRef.current?.commandForageBank()}
+              onPlayAgain={startForageGame}
+              onExit={handleExitForageGame}
+            />
           ) : (
             <ActionDock
               collapsed={dockCollapsed}
@@ -970,6 +1132,7 @@ export default function App() {
                 engineRef.current?.commandToggleSleep();
               }}
               onStartWheelGame={startWheelGame}
+              onStartForageGame={startForageGame}
               onToggleAutoCare={handleToggleAutoCare}
               onToggleDecorate={handleToggleDecorate}
               onToggleShop={() => {

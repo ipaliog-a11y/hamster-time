@@ -106,7 +106,7 @@ export interface LightingSettings {
 
 export type CameraMode = 'room' | 'hamster' | 'wheel' | 'hug';
 
-export type InteractionMode = 'care' | 'decorate' | 'wheel_game' | 'hug';
+export type InteractionMode = 'care' | 'decorate' | 'wheel_game' | 'forage_game' | 'hug';
 
 export interface WheelGameState {
   active: boolean;
@@ -119,6 +119,20 @@ export interface WheelGameState {
   coinsEarned: number;
 }
 
+export interface ForageGameState {
+  active: boolean;
+  timeLeft: number; // seconds
+  duration: number;
+  carrying: number; // 0..maxCarry treats in cheeks
+  maxCarry: number;
+  carriedPoints: number;
+  bankedScore: number;
+  treatsCollected: number;
+  goldenCollected: number;
+  finished: boolean;
+  coinsEarned: number;
+}
+
 export interface GameSaveData {
   adopted: boolean;
   breed: HamsterBreedId;
@@ -127,6 +141,7 @@ export interface GameSaveData {
   stats: HamsterStats;
   petStreak: number;
   bestWheelDistance: number;
+  bestForageScore: number;
   activeWallpaper: string;
   activeFloor: string;
   activeWallArt: string;

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import {
   CATALOG_BY_ID,
   GRID_SIZE,
+  calculateForageCoins,
+  calculateForageMultiplier,
   calculateWheelCoins,
   getItemFootprint,
   getItemVariant,
@@ -57,5 +59,25 @@ describe('calculateWheelCoins', () => {
 
   it('scales payout with distance and sweet-spot hits', () => {
     expect(calculateWheelCoins(30, 10, false)).toBe(Math.round(30 * 0.7 + 10 * 1.4));
+  });
+});
+
+describe('Seed Rush forage scoring helpers', () => {
+  it('increases stash multiplier as cheeks fill up to 5', () => {
+    expect(calculateForageMultiplier(0)).toBe(1.0);
+    expect(calculateForageMultiplier(1)).toBe(1.0);
+    expect(calculateForageMultiplier(2)).toBe(1.25);
+    expect(calculateForageMultiplier(3)).toBe(1.5);
+    expect(calculateForageMultiplier(4)).toBe(1.85);
+    expect(calculateForageMultiplier(5)).toBe(2.25);
+  });
+
+  it('awards 0 forage coins when autoCare is enabled', () => {
+    expect(calculateForageCoins(120, 8, true)).toBe(0);
+  });
+
+  it('scales forage coin payout with score and collected treats', () => {
+    expect(calculateForageCoins(0, 0, false)).toBe(8);
+    expect(calculateForageCoins(100, 6, false)).toBe(Math.round(100 * 0.42 + 6 * 1.5));
   });
 });

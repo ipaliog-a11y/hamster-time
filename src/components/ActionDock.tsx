@@ -35,6 +35,7 @@ interface ActionDockProps {
   onWater: () => void;
   onToggleSleep: () => void;
   onStartWheelGame: () => void;
+  onStartForageGame: () => void;
   onToggleAutoCare: () => void;
   onToggleDecorate: () => void;
   onToggleShop: () => void;
@@ -60,6 +61,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onWater,
   onToggleSleep,
   onStartWheelGame,
+  onStartForageGame,
   onToggleAutoCare,
   onToggleDecorate,
   onToggleShop,
@@ -164,6 +166,16 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         >
           <Zap className="w-4 h-4" aria-hidden="true" />
           <span>Wheel</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onStartForageGame}
+          title="Play Seed Rush cheek-stuff foraging mini-game"
+          className="px-2.5 py-2 rounded-xl bg-[#8C6239] hover:bg-[#734F2C] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+        >
+          <Sparkles className="w-4 h-4" aria-hidden="true" />
+          <span>Forage</span>
         </button>
 
         <button

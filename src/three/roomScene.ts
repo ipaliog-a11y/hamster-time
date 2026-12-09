@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   CATALOG_BY_ID,
   GRID_SIZE,
+  calculateForageMultiplier,
   getItemFootprint,
   getOccupiedCells,
   gridToWorldCenter,
@@ -40,6 +41,8 @@ export interface RoomEngineCallbacks {
   onAutonomousWheelComplete: () => void;
   onClickedWheel: () => void;
   onClickedLamp: () => void;
+  onForageCollected?: (points: number, isGolden: boolean, carrying: number, maxCarry: number) => void;
+  onForageBanked?: (bankedPoints: number, count: number) => void;
   onGridPlaceCommit: (
     itemId: string,
     gridX: number,
@@ -51,6 +54,18 @@ export interface RoomEngineCallbacks {
   onSelectPlacedItem: (placed: PlacedItem | null) => void;
   onTimeOfDayLabel: (label: string, isNight: boolean) => void;
   onWebGLFallback?: () => void;
+}
+
+interface ForageSpawn {
+  id: number;
+  treatId: string;
+  isGolden: boolean;
+  points: number;
+  pos: THREE.Vector3;
+  group: THREE.Group;
+  treatMesh: THREE.Group;
+  ringMesh: THREE.Mesh;
+  bobOffset: number;
 }
 
 interface ActiveTreat {
@@ -192,6 +207,7 @@ export class HamsterRoomEngine {
     | 'auto_wheel'
     | 'to_ball'
     | 'wheel_game'
+    | 'forage_game'
     | 'hug' = 'idle';
   private aiTarget = new THREE.Vector3(0.4, 0, 0.5);
   private aiTimer = 2.0;
@@ -201,6 +217,20 @@ export class HamsterRoomEngine {
   private wheelClickTimer = 0;
   private currentWheelSpeed = 0;
   private wheelAngularVel = 0;
+
+  // Seed Rush (Cheek-Stuff Foraging) Mini-Game State
+  private forageGroup = new THREE.Group();
+  private forageItems: ForageSpawn[] = [];
+  private forageBeacon: THREE.Mesh | null = null;
+  private forageBeaconMat: THREE.MeshBasicMaterial | null = null;
+  private forageTargetId: number | null = null;
+  private forageHeadingToBank = false;
+  private forageCarrying = 0;
+  private forageCarriedPoints = 0;
+  private readonly forageMaxCarry = 5;
+  private forageSeq = 1;
+  private forageBankPos = new THREE.Vector3(-2.1, 0, -2.1);
+  private foragePhase = 0;
 
   // Dynamic Placed Furniture & Toys
   private placedMap = new Map<string, PlacedSceneObject>();
@@ -281,6 +311,7 @@ export class HamsterRoomEngine {
     this.scene.add(this.hamster.root);
 
     this.scene.add(this.furnitureGroup);
+    this.scene.add(this.forageGroup);
     this.syncPlacedItems(initialPlaced);
 
     this.bindEvents();
@@ -1082,6 +1113,212 @@ export class HamsterRoomEngine {
     this.setCameraMode('room');
   }
 
+  public enterForageGame(): void {
+    if (this.aiState === 'hug') this.exitHugMode();
+    if (this.aiState === 'wheel_game') this.exitWheelGame();
+    if (this.aiState === 'sleeping') {
+      this.callbacks.onSleepChanged(false);
+    }
+    this.clearForageArena();
+    this.hamsterPos.y = 0;
+    this.aiState = 'forage_game';
+    this.interactionMode = 'forage_game';
+    this.forageCarrying = 0;
+    this.forageCarriedPoints = 0;
+    this.forageTargetId = null;
+    this.forageHeadingToBank = false;
+    this.foragePhase = 0;
+    this.hamster.triggerCheekPuff(0);
+
+    // Anchor stash banking beacon at the Hideout Bed if placed, otherwise front-left corner
+    const bed = this.findPlacedByRole('bed');
+    if (bed) {
+      const bp = bed.build.group.position;
+      this.forageBankPos.set(
+        THREE.MathUtils.clamp(bp.x, -2.25, 2.25),
+        0,
+        THREE.MathUtils.clamp(bp.z + 0.35, -2.25, 2.25)
+      );
+    } else {
+      this.forageBankPos.set(-2.0, 0, -2.0);
+    }
+
+    const beaconGeo = new THREE.RingGeometry(0.42, 0.56, 32);
+    beaconGeo.rotateX(-Math.PI / 2);
+    this.forageBeaconMat = new THREE.MeshBasicMaterial({
+      color: '#D49B2A',
+      transparent: true,
+      opacity: 0.35,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.forageBeacon = new THREE.Mesh(beaconGeo, this.forageBeaconMat);
+    this.forageBeacon.position.set(this.forageBankPos.x, 0.03, this.forageBankPos.z);
+    this.forageGroup.add(this.forageBeacon);
+
+    this.refillForageTreats(5);
+    this.setCameraMode('room');
+    this.camGoalPos.set(7.4, 7.6, 7.4);
+    this.camGoalTarget.set(0, 0.25, 0);
+    this.cameraTransitionActive = true;
+  }
+
+  public exitForageGame(): void {
+    if (this.aiState !== 'forage_game') return;
+    this.clearForageArena();
+    this.aiState = 'idle';
+    this.interactionMode = 'care';
+    this.forageCarrying = 0;
+    this.forageCarriedPoints = 0;
+    this.forageTargetId = null;
+    this.forageHeadingToBank = false;
+    this.hamster.triggerCheekPuff(0);
+    this.hamster.triggerHappyHop(0.75);
+    this.setCameraMode('room');
+  }
+
+  public commandForageBank(): boolean {
+    if (this.aiState !== 'forage_game' || this.forageCarrying <= 0) return false;
+    this.forageHeadingToBank = true;
+    this.forageTargetId = null;
+    cozyAudio.playWoodTap(1.25);
+    return true;
+  }
+
+  public commandForageNearest(): boolean {
+    if (this.aiState !== 'forage_game') return false;
+    if (this.forageCarrying >= this.forageMaxCarry) {
+      return this.commandForageBank();
+    }
+    let best: ForageSpawn | null = null;
+    let bestDistSq = Infinity;
+    for (const item of this.forageItems) {
+      const dSq = item.pos.distanceToSquared(this.hamsterPos);
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = item;
+      }
+    }
+    if (!best) return false;
+    this.forageTargetId = best.id;
+    this.forageHeadingToBank = false;
+    cozyAudio.playWoodTap(1.1);
+    return true;
+  }
+
+  private getOpenForageTiles(): Array<{ x: number; z: number }> {
+    const blocked = new Set<string>();
+    for (const placed of this.placedItemsList) {
+      const cat = CATALOG_BY_ID[placed.itemId];
+      if (!cat || cat.walkable) continue;
+      for (const cell of getOccupiedCells(placed)) {
+        blocked.add(`${cell.x},${cell.z}`);
+      }
+    }
+    const open: Array<{ x: number; z: number }> = [];
+    for (let gx = 0; gx < GRID_SIZE; gx++) {
+      for (let gz = 0; gz < GRID_SIZE; gz++) {
+        if (!blocked.has(`${gx},${gz}`)) {
+          open.push(gridToWorldCenter(gx, gz, 1, 1));
+        }
+      }
+    }
+    if (open.length === 0) {
+      open.push({ x: 0, z: 0 }, { x: 1, z: 0 }, { x: -1, z: 1 }, { x: 0, z: -1 });
+    }
+    return open;
+  }
+
+  private refillForageTreats(targetCount = 5): void {
+    const candidates = this.getOpenForageTiles();
+    let safety = 0;
+    while (this.forageItems.length < targetCount && safety < 40) {
+      safety++;
+      const tile = candidates[Math.floor(Math.random() * candidates.length)];
+      const wx = THREE.MathUtils.clamp(tile.x + (Math.random() - 0.5) * 0.45, -2.4, 2.4);
+      const wz = THREE.MathUtils.clamp(tile.z + (Math.random() - 0.5) * 0.45, -2.4, 2.4);
+
+      const tooCloseToBank = Math.hypot(wx - this.forageBankPos.x, wz - this.forageBankPos.z) < 0.85;
+      const tooCloseToHamster = Math.hypot(wx - this.hamsterPos.x, wz - this.hamsterPos.z) < 0.7;
+      const tooCloseToOther = this.forageItems.some(
+        (other) => Math.hypot(wx - other.pos.x, wz - other.pos.z) < 0.8
+      );
+      if ((tooCloseToBank || tooCloseToHamster || tooCloseToOther) && safety < 28) {
+        continue;
+      }
+
+      const roll = Math.random();
+      const isGolden = roll > 0.82;
+      const treatId = isGolden
+        ? 'honey_biscuit'
+        : roll > 0.55
+        ? 'strawberry_slice'
+        : roll > 0.28
+        ? 'carrot_coin'
+        : 'sunflower_seed';
+      const points = isGolden ? 24 : treatId === 'strawberry_slice' ? 14 : treatId === 'carrot_coin' ? 10 : 6;
+
+      const wrapper = new THREE.Group();
+      wrapper.position.set(wx, 0, wz);
+
+      const treatMesh = buildTreatMesh(treatId);
+      treatMesh.scale.setScalar(isGolden ? 1.55 : 1.35);
+      treatMesh.position.y = 0.18;
+      if (isGolden) {
+        treatMesh.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const m = (obj as THREE.Mesh).material as THREE.MeshStandardMaterial;
+            if (m && 'emissive' in m) {
+              m.emissive = new THREE.Color('#D49B2A');
+              m.emissiveIntensity = 0.45;
+            }
+          }
+        });
+      }
+      wrapper.add(treatMesh);
+
+      const ringGeo = new THREE.RingGeometry(0.18, 0.25, 20);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: isGolden ? '#E6B23C' : '#6F9F76',
+        transparent: true,
+        opacity: isGolden ? 0.85 : 0.58,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.position.y = 0.025;
+      wrapper.add(ringMesh);
+
+      this.forageGroup.add(wrapper);
+      this.forageItems.push({
+        id: this.forageSeq++,
+        treatId,
+        isGolden,
+        points,
+        pos: new THREE.Vector3(wx, 0, wz),
+        group: wrapper,
+        treatMesh,
+        ringMesh,
+        bobOffset: Math.random() * Math.PI * 2,
+      });
+    }
+  }
+
+  private clearForageArena(): void {
+    for (const item of this.forageItems) {
+      this.forageGroup.remove(item.group);
+      this.disposeObject3D(item.group);
+    }
+    this.forageItems = [];
+    if (this.forageBeacon) {
+      this.forageGroup.remove(this.forageBeacon);
+      this.disposeObject3D(this.forageBeacon);
+      this.forageBeacon = null;
+      this.forageBeaconMat = null;
+    }
+  }
+
   public triggerPetFromButton(): void {
     if (this.aiState === 'wheel_game') return;
     if (this.aiState === 'hug') {
@@ -1248,6 +1485,38 @@ export class HamsterRoomEngine {
           this.callbacks.onPetted();
         }
         return;
+      }
+      return;
+    }
+
+    if (this.interactionMode === 'forage_game') {
+      if (this.raycaster.ray.intersectPlane(_floorPlane, _v1)) {
+        // Click near Hideout / bank beacon while carrying treats to bank stash
+        const distToBank = Math.hypot(_v1.x - this.forageBankPos.x, _v1.z - this.forageBankPos.z);
+        if (this.forageCarrying > 0 && distToBank < 0.95) {
+          this.commandForageBank();
+          return;
+        }
+        // Otherwise pick closest glowing treat within generous click radius
+        let picked: ForageSpawn | null = null;
+        let bestDist = 1.05;
+        for (const item of this.forageItems) {
+          const d = Math.hypot(_v1.x - item.pos.x, _v1.z - item.pos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            picked = item;
+          }
+        }
+        if (picked) {
+          if (this.forageCarrying >= this.forageMaxCarry) {
+            this.commandForageBank();
+          } else {
+            this.forageTargetId = picked.id;
+            this.forageHeadingToBank = false;
+            cozyAudio.playWoodTap(1.15);
+            this.spawnParticles(picked.pos.x, 0.25, picked.pos.z, 'sparkle', 2);
+          }
+        }
       }
       return;
     }
@@ -1970,6 +2239,100 @@ export class HamsterRoomEngine {
       return;
     }
 
+    if (this.aiState === 'forage_game') {
+      this.foragePhase += dt;
+
+      // Animate bobbing forage treats & pulsing target highlight
+      for (const item of this.forageItems) {
+        item.treatMesh.position.y = 0.16 + Math.sin(this.foragePhase * 3.8 + item.bobOffset) * 0.045;
+        item.treatMesh.rotation.y += dt * (item.isGolden ? 2.4 : 1.4);
+        const isSelected = item.id === this.forageTargetId;
+        const pulse = isSelected ? 1.18 + Math.sin(this.foragePhase * 9) * 0.14 : 1.0 + Math.sin(this.foragePhase * 3 + item.bobOffset) * 0.07;
+        item.ringMesh.scale.setScalar(pulse);
+      }
+
+      // Pulse the hideout banking beacon brightly when carrying treats
+      if (this.forageBeacon && this.forageBeaconMat) {
+        const hasLoot = this.forageCarrying > 0;
+        const isFull = this.forageCarrying >= this.forageMaxCarry;
+        const pulse = hasLoot ? 1.0 + Math.sin(this.foragePhase * (isFull ? 9 : 5)) * 0.16 : 0.88;
+        this.forageBeacon.scale.setScalar(pulse);
+        this.forageBeaconMat.opacity = hasLoot ? (isFull ? 0.92 : 0.68) : 0.22;
+      }
+
+      // Weight-scaled scurry speed: fuller cheeks feel adorably heavier!
+      const scurrySpeed = Math.max(1.55, 2.75 - this.forageCarrying * 0.2);
+
+      if (this.forageHeadingToBank && this.forageCarrying > 0) {
+        this.aiTarget.copy(this.forageBankPos);
+        const reached = this.steerTowardTarget(dt, scurrySpeed);
+        moveSpeed = scurrySpeed;
+        this.hamsterPose = 'walk';
+        if (reached) {
+          const mult = calculateForageMultiplier(this.forageCarrying);
+          const bankedPoints = Math.round(this.forageCarriedPoints * mult);
+          const bankedCount = this.forageCarrying;
+          this.forageCarrying = 0;
+          this.forageCarriedPoints = 0;
+          this.forageHeadingToBank = false;
+          this.hamster.triggerCheekPuff(0);
+          this.hamster.triggerHappyHop(1.05);
+          cozyAudio.playCoinChime(bankedCount >= 3);
+          this.spawnParticles(this.hamsterPos.x, 0.45, this.hamsterPos.z, 'heart', 3);
+          this.spawnParticles(this.hamsterPos.x, 0.35, this.hamsterPos.z, 'sparkle', 5);
+          this.callbacks.onForageBanked?.(bankedPoints, bankedCount);
+        }
+      } else {
+        const target =
+          this.forageTargetId !== null
+            ? this.forageItems.find((i) => i.id === this.forageTargetId) ?? null
+            : null;
+        if (target) {
+          this.aiTarget.copy(target.pos);
+          const reached = this.steerTowardTarget(dt, scurrySpeed);
+          moveSpeed = scurrySpeed;
+          this.hamsterPose = 'walk';
+          if (reached) {
+            this.forageGroup.remove(target.group);
+            this.disposeObject3D(target.group);
+            this.forageItems = this.forageItems.filter((i) => i.id !== target.id);
+            this.forageTargetId = null;
+
+            this.forageCarrying = Math.min(this.forageMaxCarry, this.forageCarrying + 1);
+            this.forageCarriedPoints += target.points;
+            this.hamster.triggerCheekPuff(this.forageCarrying / this.forageMaxCarry);
+            this.hamster.applyPetImpulse(0, 0, 0.45);
+            if (target.isGolden) {
+              cozyAudio.playCoinChime(false);
+              this.spawnParticles(target.pos.x, 0.35, target.pos.z, 'sparkle', 6);
+            } else {
+              cozyAudio.playNibbleCrunch();
+              this.spawnParticles(target.pos.x, 0.25, target.pos.z, 'crumb', 4);
+            }
+            this.callbacks.onForageCollected?.(
+              target.points,
+              target.isGolden,
+              this.forageCarrying,
+              this.forageMaxCarry
+            );
+            this.refillForageTreats(5);
+
+            // Auto-head to bank if cheeks are completely stuffed!
+            if (this.forageCarrying >= this.forageMaxCarry) {
+              this.forageHeadingToBank = true;
+            }
+          }
+        } else {
+          this.hamsterPose = 'idle';
+        }
+      }
+
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.rotation.y = this.hamsterYaw;
+      this.hamster.update(dt, this.hamsterPose, moveSpeed, 0);
+      return;
+    }
+
     if (
       !this.activeTreatTarget &&
       this.activeTreats.length > 0 &&
@@ -2361,6 +2724,7 @@ export class HamsterRoomEngine {
     this.crumbGeo?.dispose();
     this.dropGeo?.dispose();
 
+    this.clearForageArena();
     for (const entry of this.placedMap.values()) {
       this.disposeObject3D(entry.build.group);
     }
