@@ -1,5 +1,6 @@
 import React from 'react';
 import { Coins, Footprints, Timer, X } from 'lucide-react';
+import { calculateWheelCoins } from '../game/catalog';
 import { WheelGameState } from '../game/types';
 
 interface WheelMiniGameHudProps {
@@ -22,6 +23,7 @@ export const WheelMiniGameHud: React.FC<WheelMiniGameHudProps> = ({
   onExit,
 }) => {
   const inSweetSpot = game.speed >= 52 && game.speed <= 88;
+  const estimatedCoins = calculateWheelCoins(game.distanceMeters, game.sweetSpotHits, autoCare);
 
   return (
     <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(520px,94vw)] rounded-2xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_18px_44px_rgba(44,34,30,0.22)] px-5 py-4 text-[#2C221E]">
@@ -59,7 +61,7 @@ export const WheelMiniGameHud: React.FC<WheelMiniGameHudProps> = ({
             <span className={autoCare ? 'text-[#4A7C59]' : 'text-[#8C5A16]'}>
               {autoCare
                 ? 'Auto Care · 0 coins'
-                : `Est. +${Math.max(10, Math.round(game.distanceMeters * 0.65 + game.sweetSpotHits * 1.5))} coins`}
+                : `Est. +${estimatedCoins} coins`}
             </span>
           </div>
 

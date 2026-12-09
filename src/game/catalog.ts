@@ -632,3 +632,12 @@ export function gridToWorldCenter(
     z: -half + gridZ + d * 0.5,
   };
 }
+
+export function calculateWheelCoins(
+  distanceMeters: number,
+  sweetSpotHits: number,
+  autoCare: boolean
+): number {
+  if (autoCare) return 0;
+  return Math.max(12, Math.round(distanceMeters * 0.7 + sweetSpotHits * 1.4));
+}

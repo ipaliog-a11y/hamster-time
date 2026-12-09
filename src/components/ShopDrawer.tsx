@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Coins, X } from 'lucide-react';
 import { CATALOG_ITEMS } from '../game/catalog';
 import { CatalogItem, ItemCategory } from '../game/types';
@@ -33,11 +33,22 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<ItemCategory>('treat');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const items = CATALOG_ITEMS.filter((i) => i.category === tab);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => {
+      previouslyFocused?.focus();
+    };
+  }, []);
 
   return (
     <div
-      className="fixed bottom-[88px] left-1/2 -translate-x-1/2 z-30 w-[min(820px,94vw)] max-h-[60vh] flex flex-col rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#DFD5C8] shadow-[0_20px_50px_rgba(44,34,30,0.22)] text-[#2C221E] overflow-hidden"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed bottom-[88px] left-1/2 -translate-x-1/2 z-30 w-[min(820px,94vw)] max-h-[60vh] flex flex-col rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#DFD5C8] shadow-[0_20px_50px_rgba(44,34,30,0.22)] text-[#2C221E] overflow-hidden focus:outline-none"
       role="dialog"
       aria-label="Cozy Nook Shop"
     >
@@ -51,7 +62,7 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
         </div>
         <div className="flex items-center gap-4 shrink-0">
           <div className="flex items-center gap-1.5 font-mono-num text-sm font-semibold text-[#8C5A16]">
-            <Coins className="w-4 h-4 text-[#D49B2A]" />
+            <Coins className="w-4 h-4 text-[#D49B2A]" aria-hidden="true" />
             <span>{coins}</span>
           </div>
           <button
@@ -60,17 +71,23 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
             aria-label="Close Shop"
             className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] transition-colors"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
 
       {/* Category Filter Tabs */}
-      <div className="px-5 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto">
+      <div
+        role="tablist"
+        aria-label="Shop categories"
+        className="px-5 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto"
+      >
         {TABS.map((t) => (
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               tab === t.id
@@ -84,7 +101,7 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
       </div>
 
       {/* Items Grid */}
-      <div className="p-5 pt-2 overflow-y-auto cozy-scroll grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div role="tabpanel" className="p-5 pt-2 overflow-y-auto cozy-scroll grid grid-cols-1 sm:grid-cols-2 gap-3">
         {items.map((item) => {
           const isSurface =
             item.category === 'wallpaper' ||

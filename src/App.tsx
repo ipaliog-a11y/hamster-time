@@ -14,7 +14,12 @@ import { ShopDrawer } from './components/ShopDrawer';
 import { StatusHud } from './components/StatusHud';
 import { WheelMiniGameHud } from './components/WheelMiniGameHud';
 import { cozyAudio } from './game/audio';
-import { CATALOG_BY_ID, CATALOG_ITEMS, getItemVariant } from './game/catalog';
+import {
+  CATALOG_BY_ID,
+  CATALOG_ITEMS,
+  calculateWheelCoins,
+  getItemVariant,
+} from './game/catalog';
 import { loadGameSave, saveGameData } from './game/storage';
 import {
   CameraMode,
@@ -73,8 +78,11 @@ export default function App() {
   const petCoinCounterRef = useRef(0);
   const saveRef = useRef(save);
   saveRef.current = save;
+  const wheelGameRef = useRef(wheelGame);
+  wheelGameRef.current = wheelGame;
   const isNightRef = useRef(isNight);
   isNightRef.current = isNight;
+  const lastSavedAtRef = useRef(0);
 
   const showToast = useCallback((text: string, tone: FloatingToast['tone'] = 'amber') => {
     window.clearTimeout(toastTimerRef.current);
@@ -86,10 +94,60 @@ export default function App() {
     cozyAudio.setMuted(save.muted);
   }, [save.muted]);
 
+  // Promptly persist meaningful non-stat changes (purchases, placement, settings)
   useEffect(() => {
-    const t = window.setTimeout(() => saveGameData(save), 350);
+    const t = window.setTimeout(() => {
+      saveGameData(saveRef.current);
+      lastSavedAtRef.current = Date.now();
+    }, 350);
     return () => window.clearTimeout(t);
-  }, [save]);
+  }, [
+    save.adopted,
+    save.breed,
+    save.name,
+    save.coins,
+    save.petStreak,
+    save.bestWheelDistance,
+    save.activeWallpaper,
+    save.activeFloor,
+    save.activeWallArt,
+    save.timeMode,
+    save.lighting,
+    save.autoCare,
+    save.muted,
+    save.inventory,
+    save.ownedWallpapers,
+    save.ownedFloors,
+    save.ownedWallArt,
+    save.placedItems,
+  ]);
+
+  // Throttle passive 500ms stat ticks to at most once every 5s, plus flush on page hide/unload
+  useEffect(() => {
+    const elapsed = Date.now() - lastSavedAtRef.current;
+    const wait = elapsed >= 5000 ? 0 : 5000 - elapsed;
+    const t = window.setTimeout(() => {
+      saveGameData(saveRef.current);
+      lastSavedAtRef.current = Date.now();
+    }, wait);
+    return () => window.clearTimeout(t);
+  }, [save.stats]);
+
+  useEffect(() => {
+    const flushSave = () => {
+      saveGameData(saveRef.current);
+      lastSavedAtRef.current = Date.now();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') flushSave();
+    };
+    window.addEventListener('beforeunload', flushSave);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', flushSave);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   // Mount isolated Three.js engine ONCE
   useEffect(() => {
@@ -189,16 +247,14 @@ export default function App() {
           startWheelGameRef.current();
         },
         onClickedLamp: () => {
-          setSave((prev) => {
-            const cur = prev.lighting.lampMode;
-            const next: LampMode =
-              cur === 'on' ? 'off' : cur === 'off' ? 'on' : isNightRef.current ? 'off' : 'on';
-            showToast(next === 'on' ? 'Room lamps switched on' : 'Room lamps switched off', 'amber');
-            return {
-              ...prev,
-              lighting: { ...prev.lighting, lampMode: next },
-            };
-          });
+          const cur = saveRef.current.lighting.lampMode;
+          const next: LampMode =
+            cur === 'on' ? 'off' : cur === 'off' ? 'on' : isNightRef.current ? 'off' : 'on';
+          setSave((prev) => ({
+            ...prev,
+            lighting: { ...prev.lighting, lampMode: next },
+          }));
+          showToast(next === 'on' ? 'Room lamps switched on' : 'Room lamps switched off', 'amber');
         },
         onGridPlaceCommit: (itemId, gridX, gridZ, rotation, movingInstanceId, variantId) => {
           setSave((prev) => {
@@ -366,11 +422,13 @@ export default function App() {
     setPlacingItemId(null);
     setSelectedPlaced(null);
     setInteractionMode('wheel_game');
-    setWheelGame({
+    const nextWheelState: WheelGameState = {
       ...INITIAL_WHEEL_STATE,
       active: true,
       speed: 35,
-    });
+    };
+    wheelGameRef.current = nextWheelState;
+    setWheelGame(nextWheelState);
     cozyAudio.playHappyChirp(2);
   }, [showToast]);
 
@@ -378,22 +436,24 @@ export default function App() {
   startWheelGameRef.current = startWheelGame;
 
   const handleWheelSprintTap = useCallback(() => {
-    setWheelGame((prev) => {
-      if (!prev.active || prev.finished) return prev;
-      const nextSpeed = Math.min(100, prev.speed + 15);
-      const inSweet = nextSpeed >= 52 && nextSpeed <= 88;
-      cozyAudio.playWoodTap(inSweet ? 1.35 : 1.0);
-      engineRef.current?.setWheelGameSpeed(nextSpeed);
-      return {
-        ...prev,
-        speed: nextSpeed,
-        sweetSpotHits: prev.sweetSpotHits + (inSweet ? 1 : 0),
-      };
-    });
+    const prev = wheelGameRef.current;
+    if (!prev.active || prev.finished) return;
+    const nextSpeed = Math.min(100, prev.speed + 15);
+    const inSweet = nextSpeed >= 52 && nextSpeed <= 88;
+    const nextState: WheelGameState = {
+      ...prev,
+      speed: nextSpeed,
+      sweetSpotHits: prev.sweetSpotHits + (inSweet ? 1 : 0),
+    };
+    wheelGameRef.current = nextState;
+    cozyAudio.playWoodTap(inSweet ? 1.35 : 1.0);
+    engineRef.current?.setWheelGameSpeed(nextSpeed);
+    setWheelGame(nextState);
   }, []);
 
   const handleExitWheelGame = useCallback(() => {
     engineRef.current?.exitWheelGame();
+    wheelGameRef.current = INITIAL_WHEEL_STATE;
     setWheelGame(INITIAL_WHEEL_STATE);
     setInteractionMode('care');
     setCameraMode('room');
@@ -403,53 +463,59 @@ export default function App() {
     if (!wheelGame.active || wheelGame.finished) return;
     let last = performance.now();
     const id = window.setInterval(() => {
+      const prev = wheelGameRef.current;
+      if (!prev.active || prev.finished) return;
+
       const now = performance.now();
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
 
-      setWheelGame((prev) => {
-        if (!prev.active || prev.finished) return prev;
-        const nextTime = Math.max(0, prev.timeLeft - dt);
-        const decayedSpeed = Math.max(12, prev.speed - 28 * dt);
-        const metersDelta = (decayedSpeed / 100) * 2.4 * dt;
-        const nextDist = prev.distanceMeters + metersDelta;
-        engineRef.current?.setWheelGameSpeed(decayedSpeed);
+      const nextTime = Math.max(0, prev.timeLeft - dt);
+      const decayedSpeed = Math.max(12, prev.speed - 28 * dt);
+      const metersDelta = (decayedSpeed / 100) * 2.4 * dt;
+      const nextDist = prev.distanceMeters + metersDelta;
+      engineRef.current?.setWheelGameSpeed(decayedSpeed);
 
-        if (nextTime <= 0) {
-          const isAuto = saveRef.current.autoCare;
-          const coinsEarned = isAuto
-            ? 0
-            : Math.max(12, Math.round(nextDist * 0.7 + prev.sweetSpotHits * 1.4));
-          if (coinsEarned > 0) cozyAudio.playCoinChime(true);
-          else cozyAudio.playHappyChirp(3);
+      if (nextTime <= 0) {
+        const coinsEarned = calculateWheelCoins(
+          nextDist,
+          prev.sweetSpotHits,
+          saveRef.current.autoCare
+        );
+        if (coinsEarned > 0) cozyAudio.playCoinChime(true);
+        else cozyAudio.playHappyChirp(3);
 
-          setSave((s) => ({
-            ...s,
-            coins: s.coins + coinsEarned,
-            bestWheelDistance: Math.max(s.bestWheelDistance, nextDist),
-            stats: {
-              ...s.stats,
-              happiness: Math.min(100, s.stats.happiness + 18),
-              sleepiness: Math.min(100, s.stats.sleepiness + 10),
-            },
-          }));
-          return {
-            ...prev,
-            timeLeft: 0,
-            speed: 0,
-            distanceMeters: nextDist,
-            finished: true,
-            coinsEarned,
-          };
-        }
-
-        return {
+        const finishedState: WheelGameState = {
           ...prev,
-          timeLeft: nextTime,
-          speed: decayedSpeed,
+          timeLeft: 0,
+          speed: 0,
           distanceMeters: nextDist,
+          finished: true,
+          coinsEarned,
         };
-      });
+        wheelGameRef.current = finishedState;
+        setWheelGame(finishedState);
+        setSave((s) => ({
+          ...s,
+          coins: s.coins + coinsEarned,
+          bestWheelDistance: Math.max(s.bestWheelDistance, nextDist),
+          stats: {
+            ...s.stats,
+            happiness: Math.min(100, s.stats.happiness + 18),
+            sleepiness: Math.min(100, s.stats.sleepiness + 10),
+          },
+        }));
+        return;
+      }
+
+      const nextState: WheelGameState = {
+        ...prev,
+        timeLeft: nextTime,
+        speed: decayedSpeed,
+        distanceMeters: nextDist,
+      };
+      wheelGameRef.current = nextState;
+      setWheelGame(nextState);
     }, 33);
     return () => window.clearInterval(id);
   }, [wheelGame.active, wheelGame.finished]);
@@ -652,16 +718,14 @@ export default function App() {
   }, [interactionMode, handleExitDecorate]);
 
   const handleToggleAutoCare = useCallback(() => {
-    setSave((prev) => {
-      const next = !prev.autoCare;
-      showToast(
-        next
-          ? 'Auto Care enabled — optimal cozy care (no coins earned)'
-          : 'Auto Care off — back to manual care & coin rewards',
-        next ? 'sage' : 'amber'
-      );
-      return { ...prev, autoCare: next };
-    });
+    const next = !saveRef.current.autoCare;
+    setSave((prev) => ({ ...prev, autoCare: next }));
+    showToast(
+      next
+        ? 'Auto Care enabled — optimal cozy care (no coins earned)'
+        : 'Auto Care off — back to manual care & coin rewards',
+      next ? 'sage' : 'amber'
+    );
   }, [showToast]);
 
   const handleToggleCamera = useCallback(() => {
@@ -766,7 +830,6 @@ export default function App() {
             isSleeping={isSleeping}
             autoCare={save.autoCare}
             timeLabel={timeLabel}
-            isNight={isNight}
           />
 
           {/* Subtle Top-Center Feedback Toast */}

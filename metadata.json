@@ -2,5 +2,5 @@
   "name": "Nibbles & Nook",
   "description": "Care for a realistic furry 3D hamster, play the exercise wheel mini-game, and decorate a sunlit-to-lamp-lit isometric cozy room with a full shop and inventory.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }

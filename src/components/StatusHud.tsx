@@ -11,7 +11,6 @@ interface StatusHudProps {
   isSleeping: boolean;
   autoCare: boolean;
   timeLabel: string;
-  isNight: boolean;
 }
 
 function getStatDescriptor(kind: keyof HamsterStats, val: number, isSleeping: boolean): string {

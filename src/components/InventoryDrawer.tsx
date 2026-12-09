@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, X } from 'lucide-react';
 import { CATALOG_BY_ID, CATALOG_ITEMS } from '../game/catalog';
 import { CatalogItem } from '../game/types';
@@ -42,10 +42,19 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
   onClose,
 }) => {
   const [tab, setTab] = useState<BagTab>(initialTab);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    dialogRef.current?.focus();
+    return () => {
+      previouslyFocused?.focus();
+    };
+  }, []);
 
   const ownedTreats = CATALOG_ITEMS.filter(
     (item) => item.category === 'treat' && (inventory[item.id] ?? 0) > 0
@@ -79,6 +88,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
             <button
               key={surf.id}
               type="button"
+              aria-pressed={isActive}
               onClick={() => onSelect(surf.id)}
               className={`rounded-xl p-3 border text-left flex items-center gap-3 transition-colors ${
                 isActive
@@ -93,7 +103,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
               </div>
               {isActive ? (
                 <span className="flex items-center gap-1 text-xs font-semibold text-[#4A7C59] shrink-0">
-                  <Check className="w-3.5 h-3.5" /> Active
+                  <Check className="w-3.5 h-3.5" aria-hidden="true" /> Active
                 </span>
               ) : (
                 <span className="text-xs font-semibold text-[#C97A2B] shrink-0">Apply</span>
@@ -116,7 +126,9 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
 
   return (
     <div
-      className="fixed bottom-[88px] left-1/2 -translate-x-1/2 z-30 w-[min(780px,94vw)] max-h-[58vh] flex flex-col rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#DFD5C8] shadow-[0_20px_50px_rgba(44,34,30,0.22)] text-[#2C221E] overflow-hidden"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed bottom-[88px] left-1/2 -translate-x-1/2 z-30 w-[min(780px,94vw)] max-h-[58vh] flex flex-col rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#DFD5C8] shadow-[0_20px_50px_rgba(44,34,30,0.22)] text-[#2C221E] overflow-hidden focus:outline-none"
       role="dialog"
       aria-label="Room Inventory"
     >
@@ -133,13 +145,19 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           aria-label="Close Inventory"
           className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] transition-colors"
         >
-          <X className="w-4 h-4" />
+          <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
 
-      <div className="px-5 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto">
+      <div
+        role="tablist"
+        aria-label="Inventory categories"
+        className="px-5 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto"
+      >
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'treats'}
           onClick={() => setTab('treats')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'treats'
@@ -151,6 +169,8 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'decor'}
           onClick={() => setTab('decor')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'decor'
@@ -162,6 +182,8 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'floors'}
           onClick={() => setTab('floors')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'floors'
@@ -173,6 +195,8 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'wallpapers'}
           onClick={() => setTab('wallpapers')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'wallpapers'
@@ -184,6 +208,8 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'wall_art'}
           onClick={() => setTab('wall_art')}
           className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'wall_art'
@@ -195,7 +221,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
         </button>
       </div>
 
-      <div className="p-5 pt-2 overflow-y-auto cozy-scroll">
+      <div role="tabpanel" className="p-5 pt-2 overflow-y-auto cozy-scroll">
         {tab === 'treats' && (
           <>
             {ownedTreats.length === 0 ? (

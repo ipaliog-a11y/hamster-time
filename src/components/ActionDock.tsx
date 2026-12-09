@@ -132,16 +132,19 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         <button
           type="button"
           onClick={onWater}
+          aria-label="Send hamster to drink water"
           title="Send hamster to drink water"
           className="px-2.5 py-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
         >
-          <Droplets className="w-4 h-4 text-[#4A7FA7]" />
+          <Droplets className="w-4 h-4 text-[#4A7FA7]" aria-hidden="true" />
           <span className="hidden sm:inline">Water</span>
         </button>
 
         <button
           type="button"
           onClick={onToggleSleep}
+          aria-label={isSleeping ? 'Wake hamster from nap' : 'Tuck hamster into cozy hideout'}
+          aria-pressed={isSleeping}
           title={isSleeping ? 'Wake hamster from nap' : 'Tuck hamster into cozy hideout'}
           className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
             isSleeping
@@ -149,7 +152,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
           }`}
         >
-          <Moon className="w-4 h-4" />
+          <Moon className="w-4 h-4" aria-hidden="true" />
           <span className="hidden sm:inline">{isSleeping ? 'Wake' : 'Nap'}</span>
         </button>
 
@@ -159,13 +162,14 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           title="Play Exercise Wheel Sprint mini-game"
           className="px-2.5 py-2 rounded-xl bg-[#4A7C59] hover:bg-[#3C6849] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
         >
-          <Zap className="w-4 h-4" />
+          <Zap className="w-4 h-4" aria-hidden="true" />
           <span>Wheel</span>
         </button>
 
         <button
           type="button"
           onClick={onToggleAutoCare}
+          aria-pressed={autoCare}
           title="Maintain optimal care automatically while watching (no coins earned)"
           className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
             autoCare
@@ -173,7 +177,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
           }`}
         >
-          <Sparkles className="w-4 h-4" />
+          <Sparkles className="w-4 h-4" aria-hidden="true" />
           <span>{autoCare ? 'Auto Care On' : 'Auto Care'}</span>
         </button>
 
@@ -183,39 +187,42 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         <button
           type="button"
           onClick={onToggleDecorate}
+          aria-pressed={interactionMode === 'decorate'}
           className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
             interactionMode === 'decorate'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
           }`}
         >
-          <Grid2x2 className="w-4 h-4" />
+          <Grid2x2 className="w-4 h-4" aria-hidden="true" />
           <span>Decorate</span>
         </button>
 
         <button
           type="button"
           onClick={onToggleShop}
+          aria-expanded={activeDrawer === 'shop'}
           className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
             activeDrawer === 'shop'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
           }`}
         >
-          <ShoppingBag className="w-4 h-4 text-[#C97A2B]" />
+          <ShoppingBag className="w-4 h-4 text-[#C97A2B]" aria-hidden="true" />
           <span>Shop</span>
         </button>
 
         <button
           type="button"
           onClick={onToggleInventory}
+          aria-expanded={activeDrawer === 'inventory'}
           className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
             activeDrawer === 'inventory'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
           }`}
         >
-          <Backpack className="w-4 h-4 text-[#6B5749]" />
+          <Backpack className="w-4 h-4 text-[#6B5749]" aria-hidden="true" />
           <span>Bag</span>
         </button>
 
@@ -225,6 +232,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         <button
           type="button"
           onClick={onToggleLights}
+          aria-expanded={activeDrawer === 'lights'}
           title="Room lighting, sky phase, and lamp dimmer"
           className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
             activeDrawer === 'lights'
@@ -232,13 +240,15 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
           }`}
         >
-          <LampFloor className="w-4 h-4 text-[#C97A2B]" />
+          <LampFloor className="w-4 h-4 text-[#C97A2B]" aria-hidden="true" />
           <span>Lights</span>
         </button>
 
         <button
           type="button"
           onClick={onToggleCamera}
+          aria-label={cameraMode === 'hamster' ? 'Switch to Full Room View' : 'Zoom closer to hamster'}
+          aria-pressed={cameraMode === 'hamster'}
           title={cameraMode === 'hamster' ? 'Switch to Full Room View' : 'Zoom closer to hamster'}
           className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
             cameraMode === 'hamster'
@@ -246,17 +256,18 @@ export const ActionDock: React.FC<ActionDockProps> = ({
               : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
           }`}
         >
-          <Camera className="w-4 h-4" />
+          <Camera className="w-4 h-4" aria-hidden="true" />
         </button>
 
         <button
           type="button"
           onClick={onToggleMute}
           aria-label={muted ? 'Unmute sounds' : 'Mute sounds'}
+          aria-pressed={muted}
           title={muted ? 'Unmute sounds' : 'Mute sounds'}
           className="p-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#4D3D33] transition-colors shrink-0"
         >
-          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+          {muted ? <VolumeX className="w-4 h-4" aria-hidden="true" /> : <Volume2 className="w-4 h-4" aria-hidden="true" />}
         </button>
       </div>
     </div>

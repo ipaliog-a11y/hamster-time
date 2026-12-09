@@ -126,6 +126,7 @@ export class HamsterRoomEngine {
 
   // Shared procedural textures
   private shadowTex!: THREE.CanvasTexture;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private maxAnisotropy = 4;
 
   // Room architecture references
@@ -336,8 +337,11 @@ export class HamsterRoomEngine {
 
     // Studio environment reflections (scaled dynamically by sky brightness!)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.envRenderTarget.texture;
     this.scene.environmentIntensity = 0.95;
+    roomEnv.dispose();
     pmrem.dispose();
 
     const width = this.container.clientWidth || window.innerWidth;
@@ -910,9 +914,11 @@ export class HamsterRoomEngine {
         build.group.position.set(center.x, 0, center.z);
         build.group.rotation.y = THREE.MathUtils.degToRad(item.rotation);
 
+        const baseW = cat.gridWidth ?? 1;
+        const baseD = cat.gridDepth ?? 1;
         const h = cat.walkable ? 0.14 : 0.95;
         const hitBox = new THREE.Mesh(
-          new THREE.BoxGeometry(w * 0.92, h, d * 0.92),
+          new THREE.BoxGeometry(baseW * 0.92, h, baseD * 0.92),
           new THREE.MeshBasicMaterial({ visible: false })
         );
         hitBox.position.y = h * 0.5;
@@ -2297,12 +2303,31 @@ export class HamsterRoomEngine {
   };
 
   private disposeObject3D(root: THREE.Object3D): void {
+    const textureProps = [
+      'map',
+      'alphaMap',
+      'bumpMap',
+      'normalMap',
+      'roughnessMap',
+      'metalnessMap',
+      'emissiveMap',
+    ] as const;
+
     root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
         mesh.geometry.dispose();
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-        mats.forEach((m) => m.dispose());
+        mats.forEach((m) => {
+          const rec = m as unknown as Record<string, unknown>;
+          for (const prop of textureProps) {
+            const tex = rec[prop];
+            if (tex instanceof THREE.Texture && tex !== this.shadowTex) {
+              tex.dispose();
+            }
+          }
+          m.dispose();
+        });
       }
     });
   }
@@ -2328,6 +2353,8 @@ export class HamsterRoomEngine {
     this.currentFloorBump?.dispose();
     this.currentWallArtTex?.dispose();
     this.shadowTex?.dispose();
+    this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
     this.heartGeo?.dispose();
     this.crumbGeo?.dispose();
     this.dropGeo?.dispose();
