@@ -79,6 +79,93 @@ export function createFurShellAlphaTexture(
 }
 
 /**
+ * Generates a single tileable coherent fur strand field (DataTexture) shared across all shells:
+ * - R: strand height (0..1) so every shell slices the exact same vertical hair tufts
+ * - G: per-strand tonal variation (0.76..1.0) for organic plush depth
+ * - B: radial strand core density (1 at strand axis -> 0 at edge) for natural tip tapering
+ */
+export function createCoherentFurStrandTexture(
+  size = 256,
+  seed = 137
+): THREE.DataTexture {
+  const data = new Uint8Array(size * size * 4);
+  const rand = seededRand(seed);
+
+  // Subtle plush undercoat baseline so inner shells never show bald gaps
+  for (let i = 0; i < size * size; i++) {
+    const baseH = 0.14 + rand() * 0.14;
+    const baseShade = 0.84 + rand() * 0.1;
+    const o = i * 4;
+    data[o] = Math.round(baseH * 255);
+    data[o + 1] = Math.round(baseShade * 255);
+    data[o + 2] = Math.round(0.45 * 255);
+    data[o + 3] = 255;
+  }
+
+  const stampTuft = (
+    cx: number,
+    cy: number,
+    radius: number,
+    height: number,
+    shade: number
+  ) => {
+    const rCeil = Math.ceil(radius);
+    const invR = 1 / Math.max(0.5, radius);
+    for (let dy = -rCeil; dy <= rCeil; dy++) {
+      const py = ((Math.floor(cy) + dy) % size + size) % size;
+      const wy = dy - (cy - Math.floor(cy));
+      for (let dx = -rCeil; dx <= rCeil; dx++) {
+        const wx = dx - (cx - Math.floor(cx));
+        const dNorm = Math.hypot(wx, wy) * invR;
+        if (dNorm >= 1) continue;
+
+        const px = ((Math.floor(cx) + dx) % size + size) % size;
+        const core = Math.pow(1 - dNorm, 0.78);
+        const tuftH = height * (0.52 + 0.48 * core);
+        const o = (py * size + px) * 4;
+        const hByte = Math.min(255, Math.round(tuftH * 255));
+        if (hByte > data[o]) {
+          data[o] = hByte;
+          data[o + 1] = Math.min(255, Math.round(shade * 255));
+          data[o + 2] = Math.min(255, Math.round(core * 255));
+        }
+      }
+    }
+  };
+
+  // Dense plush mid-coat tufts
+  for (let i = 0; i < 2400; i++) {
+    stampTuft(
+      rand() * size,
+      rand() * size,
+      1.6 + rand() * 1.7,
+      0.38 + rand() * 0.5,
+      0.78 + rand() * 0.22
+    );
+  }
+
+  // Fine taller guard hairs for soft sunlit halo tips
+  for (let i = 0; i < 720; i++) {
+    stampTuft(
+      rand() * size,
+      rand() * size,
+      1.05 + rand() * 0.95,
+      0.78 + rand() * 0.22,
+      0.86 + rand() * 0.14
+    );
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
  * Generates breed-accurate painterly fur albedo map with soft hair strokes,
  * warm/cool undercoat variation, creamy belly, and optional dorsal stripe.
  */

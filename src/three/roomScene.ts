@@ -273,7 +273,8 @@ export class HamsterRoomEngine {
     this.hamster = new ProceduralHamster(
       initialBreed,
       this.maxAnisotropy,
-      this.shadowTex
+      this.shadowTex,
+      this.isSoftwareGl
     );
     this.hamster.root.position.copy(this.hamsterPos);
     this.hamster.root.rotation.y = this.hamsterYaw;
@@ -2021,6 +2022,7 @@ export class HamsterRoomEngine {
         }
         this.hamster.triggerCheekPuff(0.25);
         this.hamster.applyPetImpulse(0, 0, 0.65);
+        this.hamster.triggerHappyHop(0.95);
         cozyAudio.playHappyChirp(3);
         this.spawnParticles(this.hamsterPos.x, 0.5, this.hamsterPos.z, 'heart', 3);
         this.callbacks.onTreatEaten(eatenId);
