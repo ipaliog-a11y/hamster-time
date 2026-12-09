@@ -6,6 +6,7 @@ import {
   createCoherentFurStrandTexture,
   createFurBumpTexture,
 } from './textures';
+import { FurCombMap } from './furCombMap';
 
 export type HamsterPose =
   | 'idle'
@@ -30,6 +31,7 @@ interface FurShaderUniforms {
   uFurLength: { value: number };
   uFurTile: { value: number };
   uFurStrandMap: { value: THREE.DataTexture };
+  uCombMap: { value: THREE.DataTexture };
   uGravitySway: { value: THREE.Vector3 };
   uTouchPos0: { value: THREE.Vector3 };
   uTouchDisp0: { value: THREE.Vector3 };
@@ -191,6 +193,8 @@ export class ProceduralHamster {
   private bellyMat: THREE.MeshPhysicalMaterial;
   private furBumpTex: THREE.CanvasTexture;
   private furStrandTex: THREE.DataTexture;
+  private bodyCombMap: FurCombMap;
+  private headCombMap: FurCombMap;
   private currentCoatTex: THREE.CanvasTexture;
 
   // Separate 4-slot spring-damper touch buffers for body & head (fixes cross-region phantom dents)
@@ -296,6 +300,8 @@ export class ProceduralHamster {
     this.currentCoatTex = createBreedCoatTexture(spec, maxAnisotropy);
     this.furBumpTex = createFurBumpTexture();
     this.furStrandTex = createCoherentFurStrandTexture(256, 137);
+    this.bodyCombMap = new FurCombMap(64);
+    this.headCombMap = new FurCombMap(64);
 
     this.baseFurMat = new THREE.MeshPhysicalMaterial({
       map: this.currentCoatTex,
@@ -326,8 +332,8 @@ export class ProceduralHamster {
     });
 
     // Shared uniform blocks for instanced fur shells (body vs head)
-    this.bodyUniforms = this.createFurUniforms(3.4);
-    this.headUniforms = this.createFurUniforms(3.0);
+    this.bodyUniforms = this.createFurUniforms(3.4, this.bodyCombMap.texture);
+    this.headUniforms = this.createFurUniforms(3.0, this.headCombMap.texture);
 
     this.torsoShellMat = this.createInstancedShellMaterial(
       this.currentCoatTex,
@@ -584,12 +590,13 @@ export class ProceduralHamster {
     this.applyBreedVisuals(breedId);
   }
 
-  private createFurUniforms(tile: number): FurShaderUniforms {
+  private createFurUniforms(tile: number, combMapTex: THREE.DataTexture): FurShaderUniforms {
     return {
       uTime: { value: 0 },
       uFurLength: { value: 0.048 },
       uFurTile: { value: tile },
       uFurStrandMap: { value: this.furStrandTex },
+      uCombMap: { value: combMapTex },
       uGravitySway: { value: new THREE.Vector3(0, -0.012, 0) },
       uTouchPos0: { value: new THREE.Vector3(0, 10, 0) },
       uTouchDisp0: { value: new THREE.Vector3() },
@@ -679,6 +686,7 @@ export class ProceduralHamster {
           attribute float aFurAO;
           uniform float uTime;
           uniform float uFurLength;
+          uniform sampler2D uCombMap;
           uniform vec3 uGravitySway;
           uniform vec3 uTouchPos0;
           uniform vec3 uTouchDisp0;
@@ -720,9 +728,16 @@ export class ProceduralHamster {
           // Gentle organic breathing flutter in outer guard hairs
           float breeze = sin(uTime * 3.1 + position.x * 16.0 + position.z * 14.0) * 0.002 * h2;
 
+          // Sample dynamic 64x64 UV comb-map for lingering brushed/parted paths
+          vec4 combSample = texture2D(uCombMap, uv);
+          vec3 combDir = combSample.rgb * 2.0 - 1.0;
+          float combFlat = combSample.a;
+          float combLenScale = mix(1.0, 0.56, combFlat);
+
           // Blend outward normal at root into groomed coat-lie direction toward tips
           vec3 growDir = normalize(mix(objectNormal, aFurDir, 0.25 + 0.55 * h));
-          vec3 furOffset = growDir * (h * uFurLength * aFurLength);
+          vec3 furOffset = growDir * (h * uFurLength * aFurLength * combLenScale);
+          furOffset += combDir * (0.056 * (0.25 + 0.75 * h2) * aFurLength);
           furOffset += (uGravitySway + vec3(breeze, 0.0, breeze * 0.6)) * (h2 * aFurLength);
 
           // Accumulate 4 interactive spring-physics touch impulses
@@ -733,7 +748,7 @@ export class ProceduralHamster {
           touchAccum += evalFurTouch(position, objectNormal, uTouchPos3, uTouchDisp3, uTouchStrength3);
 
           transformed += furOffset + touchAccum * (0.35 + 0.95 * h2);
-          vFurTipAO = aFurAO * mix(0.72, 1.08, h);
+          vFurTipAO = aFurAO * mix(0.72, 1.08, h) * mix(1.0, 0.88, combFlat * (1.0 - h));
           `
         );
 
@@ -857,7 +872,8 @@ export class ProceduralHamster {
     worldPoint: THREE.Vector3,
     worldVelocity: THREE.Vector3,
     hitMesh?: THREE.Object3D,
-    intensity = 1.0
+    intensity = 1.0,
+    hitUv?: THREE.Vector2
   ): void {
     const isHead = hitMesh?.userData?.region === 'head';
     const targetObj = hitMesh ?? this.rumpGroup;
@@ -869,6 +885,20 @@ export class ProceduralHamster {
     const velMag = _localVel.length();
     if (velMag > 0.001) {
       _localVel.multiplyScalar(Math.min(0.11, velMag * 0.055) / velMag);
+    }
+
+    // Paint lingering directional brush path into the 64x64 UV comb-map
+    if (hitUv) {
+      const combMap = isHead ? this.headCombMap : this.bodyCombMap;
+      combMap.applyBrush(
+        hitUv.x,
+        hitUv.y,
+        _localVel.x,
+        _localVel.y,
+        _localVel.z,
+        intensity,
+        isHead ? 0.16 : 0.13
+      );
     }
 
     const pool = isHead ? this.headFurSprings : this.bodyFurSprings;
@@ -933,6 +963,8 @@ export class ProceduralHamster {
       s.strength = 1.2;
       s.targetStrength = 0;
     });
+    this.bodyCombMap.ruffleAll();
+    this.headCombMap.ruffleAll();
     this.applyPetImpulse(0.25, 0.25, 1.35);
   }
 
@@ -1090,9 +1122,11 @@ export class ProceduralHamster {
     this.bodyInertialVel.z += (kSway * (targetSwayZ - this.bodyInertialSway.z) - dSway * this.bodyInertialVel.z) * safeDt;
     this.bodyInertialSway.addScaledVector(this.bodyInertialVel, safeDt);
 
-    // Solve both fur-touch spring pools & push uniforms
+    // Solve both fur-touch spring pools, relax UV comb maps & push uniforms
     this.solveSpringPool(this.bodyFurSprings, safeDt);
     this.solveSpringPool(this.headFurSprings, safeDt);
+    this.bodyCombMap.update(safeDt);
+    this.headCombMap.update(safeDt);
 
     const furLen = 0.048 * this.furLengthMultiplier;
     this.syncFurUniforms(this.bodyUniforms, this.bodyFurSprings, furLen);
@@ -1380,6 +1414,8 @@ export class ProceduralHamster {
     this.currentCoatTex.dispose();
     this.furBumpTex.dispose();
     this.furStrandTex.dispose();
+    this.bodyCombMap.dispose();
+    this.headCombMap.dispose();
 
     const disposedGeos = new Set<THREE.BufferGeometry>();
     const disposedMats = new Set<THREE.Material>();

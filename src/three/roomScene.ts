@@ -1240,7 +1240,7 @@ export class HamsterRoomEngine {
         this.controls.enabled = false;
         _hugPrevHit.copy(furHits[0].point);
         _hugDragVel.set(0, -0.5, 0);
-        this.hamster.applyFurTouch(furHits[0].point, _hugDragVel, furHits[0].object, 1.15);
+        this.hamster.applyFurTouch(furHits[0].point, _hugDragVel, furHits[0].object, 1.15, furHits[0].uv);
         this.spawnParticles(furHits[0].point.x, furHits[0].point.y + 0.08, furHits[0].point.z, 'heart', 2);
         if (this.petSoundCooldown <= 0) {
           cozyAudio.playHappyChirp(2);
@@ -1300,7 +1300,7 @@ export class HamsterRoomEngine {
         _hugPrevHit.copy(hit.point);
         this.hasHugPrevHit = true;
 
-        this.hamster.applyFurTouch(hit.point, _hugDragVel, hit.object, 1.0);
+        this.hamster.applyFurTouch(hit.point, _hugDragVel, hit.object, 1.0, hit.uv);
         if (Math.random() < 0.25) {
           this.spawnParticles(hit.point.x, hit.point.y + 0.06, hit.point.z, 'heart', 1);
         }
