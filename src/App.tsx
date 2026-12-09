@@ -1,0 +1,932 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActionDock } from './components/ActionDock';
+import { AdoptionModal } from './components/AdoptionModal';
+import { DecorateBar } from './components/DecorateBar';
+import { HugModeHud } from './components/HugModeHud';
+import { BagTab, InventoryDrawer } from './components/InventoryDrawer';
+import { LightingPopover } from './components/LightingPopover';
+import { ShopDrawer } from './components/ShopDrawer';
+import { StatusHud } from './components/StatusHud';
+import { WheelMiniGameHud } from './components/WheelMiniGameHud';
+import { cozyAudio } from './game/audio';
+import { CATALOG_BY_ID, CATALOG_ITEMS, getItemVariant } from './game/catalog';
+import { loadGameSave, saveGameData } from './game/storage';
+import {
+  CameraMode,
+  CatalogItem,
+  FloatingToast,
+  GameSaveData,
+  HamsterBreedId,
+  InteractionMode,
+  LampMode,
+  PlacedItem,
+  WheelGameState,
+} from './game/types';
+import { HamsterRoomEngine } from './three/roomScene';
+
+const WHEEL_GAME_DURATION = 18;
+
+const INITIAL_WHEEL_STATE: WheelGameState = {
+  active: false,
+  timeLeft: WHEEL_GAME_DURATION,
+  duration: WHEEL_GAME_DURATION,
+  speed: 0,
+  distanceMeters: 0,
+  sweetSpotHits: 0,
+  finished: false,
+  coinsEarned: 0,
+};
+
+export default function App() {
+  const [save, setSave] = useState<GameSaveData>(() => loadGameSave());
+  const [isSleeping, setIsSleeping] = useState(false);
+  const [timeLabel, setTimeLabel] = useState('Sunlit Morning');
+  const [isNight, setIsNight] = useState(false);
+  const [interactionMode, setInteractionMode] = useState<InteractionMode>('care');
+  const [activeDrawer, setActiveDrawer] = useState<'none' | 'shop' | 'inventory' | 'lights'>('none');
+  const [inventoryInitialTab, setInventoryInitialTab] = useState<BagTab>('treats');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('room');
+  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [webglError, setWebglError] = useState(false);
+
+  // Decorate mode state
+  const [placingItemId, setPlacingItemId] = useState<string | null>(null);
+  const [placingRotation, setPlacingRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [placingVariantId, setPlacingVariantId] = useState<string | undefined>(undefined);
+  const [selectedPlaced, setSelectedPlaced] = useState<PlacedItem | null>(null);
+
+  // Wheel mini-game state
+  const [wheelGame, setWheelGame] = useState<WheelGameState>(INITIAL_WHEEL_STATE);
+
+  // Subtle floating toast feedback
+  const [toast, setToast] = useState<FloatingToast | null>(null);
+  const toastTimerRef = useRef<number>(0);
+
+  // Stable refs for 3D engine lifecycle
+  const canvasMountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<HamsterRoomEngine | null>(null);
+  const petCoinCounterRef = useRef(0);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const isNightRef = useRef(isNight);
+  isNightRef.current = isNight;
+
+  const showToast = useCallback((text: string, tone: FloatingToast['tone'] = 'amber') => {
+    window.clearTimeout(toastTimerRef.current);
+    setToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  useEffect(() => {
+    cozyAudio.setMuted(save.muted);
+  }, [save.muted]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => saveGameData(save), 350);
+    return () => window.clearTimeout(t);
+  }, [save]);
+
+  // Mount isolated Three.js engine ONCE
+  useEffect(() => {
+    const mount = canvasMountRef.current;
+    if (!mount) return;
+
+    const initial = saveRef.current;
+    const engine = new HamsterRoomEngine(
+      mount,
+      initial.breed,
+      initial.activeWallpaper,
+      initial.placedItems,
+      {
+        onPetted: () => {
+          const isAuto = saveRef.current.autoCare;
+          petCoinCounterRef.current += 1;
+          const awardCoin = !isAuto && petCoinCounterRef.current % 3 === 0;
+          setSave((prev) => ({
+            ...prev,
+            coins: prev.coins + (awardCoin ? 3 : 0),
+            petStreak: prev.petStreak + 1,
+            stats: {
+              ...prev.stats,
+              happiness: Math.min(100, prev.stats.happiness + 4.5),
+            },
+          }));
+          if (awardCoin) {
+            cozyAudio.playCoinChime(false);
+            showToast('+3 Sunflower Coins from happy petting!', 'amber');
+          }
+        },
+        onTreatEaten: (treatId) => {
+          const isAuto = saveRef.current.autoCare;
+          const item = CATALOG_BY_ID[treatId];
+          const hungerBoost = item?.hungerBoost ?? 18;
+          const joyBoost = item?.happinessBoost ?? 10;
+          const thirstBoost = item?.thirstBoost ?? 0;
+          const coinsGain = isAuto ? 0 : 4;
+          setSave((prev) => ({
+            ...prev,
+            coins: prev.coins + coinsGain,
+            stats: {
+              ...prev.stats,
+              hunger: Math.min(100, prev.stats.hunger + hungerBoost),
+              happiness: Math.min(100, prev.stats.happiness + joyBoost),
+              thirst: Math.min(100, prev.stats.thirst + thirstBoost),
+            },
+          }));
+          if (coinsGain > 0) cozyAudio.playCoinChime(false);
+          showToast(
+            coinsGain > 0
+              ? `${saveRef.current.name} loved the ${item?.name ?? 'treat'}! +${coinsGain} coins`
+              : `${saveRef.current.name} enjoyed the ${item?.name ?? 'treat'}!`,
+            'sage'
+          );
+        },
+        onBowlSnackEaten: () => {
+          setSave((prev) => ({
+            ...prev,
+            stats: {
+              ...prev.stats,
+              hunger: Math.min(100, prev.stats.hunger + 22),
+              happiness: Math.min(100, prev.stats.happiness + 5),
+            },
+          }));
+        },
+        onDrankWater: () => {
+          const coinsGain = saveRef.current.autoCare ? 0 : 2;
+          setSave((prev) => ({
+            ...prev,
+            coins: prev.coins + coinsGain,
+            stats: {
+              ...prev.stats,
+              thirst: Math.min(100, prev.stats.thirst + 34),
+              happiness: Math.min(100, prev.stats.happiness + 4),
+            },
+          }));
+          if (coinsGain > 0) {
+            showToast(`${saveRef.current.name} is refreshed! +2 coins`, 'sky');
+          }
+        },
+        onSleepChanged: (sleeping) => {
+          setIsSleeping(sleeping);
+        },
+        onAutonomousWheelComplete: () => {
+          setSave((prev) => ({
+            ...prev,
+            stats: {
+              ...prev.stats,
+              happiness: Math.min(100, prev.stats.happiness + 12),
+              sleepiness: Math.min(100, prev.stats.sleepiness + 5),
+              thirst: Math.max(0, prev.stats.thirst - 3),
+            },
+          }));
+        },
+        onClickedWheel: () => {
+          startWheelGameRef.current();
+        },
+        onClickedLamp: () => {
+          setSave((prev) => {
+            const cur = prev.lighting.lampMode;
+            const next: LampMode =
+              cur === 'on' ? 'off' : cur === 'off' ? 'on' : isNightRef.current ? 'off' : 'on';
+            showToast(next === 'on' ? 'Room lamps switched on' : 'Room lamps switched off', 'amber');
+            return {
+              ...prev,
+              lighting: { ...prev.lighting, lampMode: next },
+            };
+          });
+        },
+        onGridPlaceCommit: (itemId, gridX, gridZ, rotation, movingInstanceId, variantId) => {
+          setSave((prev) => {
+            if (movingInstanceId) {
+              return {
+                ...prev,
+                placedItems: prev.placedItems.map((p) =>
+                  p.instanceId === movingInstanceId
+                    ? { ...p, gridX, gridZ, rotation, variantId: variantId ?? p.variantId }
+                    : p
+                ),
+              };
+            }
+            const nextQty = Math.max(0, (prev.inventory[itemId] ?? 1) - 1);
+            const newPlaced: PlacedItem = {
+              instanceId: `item_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              itemId,
+              gridX,
+              gridZ,
+              rotation,
+              variantId,
+            };
+            return {
+              ...prev,
+              inventory: { ...prev.inventory, [itemId]: nextQty },
+              placedItems: [...prev.placedItems, newPlaced],
+            };
+          });
+          setPlacingItemId(null);
+          setPlacingVariantId(undefined);
+          setSelectedPlaced(null);
+          const item = CATALOG_BY_ID[itemId];
+          showToast(`Placed ${item?.name ?? 'item'} in room`, 'sage');
+        },
+        onSelectPlacedItem: (placed) => {
+          setSelectedPlaced(placed);
+        },
+        onTimeOfDayLabel: (label, nightFlag) => {
+          setTimeLabel(label);
+          setIsNight(nightFlag);
+        },
+        onWebGLFallback: () => {
+          setWebglError(true);
+        },
+      },
+      initial.activeFloor,
+      initial.activeWallArt
+    );
+
+    engine.setTimeMode(initial.timeMode);
+    engine.setLightingSettings(initial.lighting);
+    engine.updateStatsSnapshot(initial.stats, initial.autoCare);
+    engineRef.current = engine;
+
+    return () => {
+      engine.dispose();
+      engineRef.current = null;
+    };
+  }, [showToast]);
+
+  // Sync state slices into isolated Three.js engine
+  useEffect(() => {
+    engineRef.current?.setBreed(save.breed);
+  }, [save.breed]);
+
+  useEffect(() => {
+    engineRef.current?.setWallpaper(save.activeWallpaper);
+  }, [save.activeWallpaper]);
+
+  useEffect(() => {
+    engineRef.current?.setFloor(save.activeFloor);
+  }, [save.activeFloor]);
+
+  useEffect(() => {
+    engineRef.current?.setWallArt(save.activeWallArt);
+  }, [save.activeWallArt]);
+
+  useEffect(() => {
+    engineRef.current?.syncPlacedItems(save.placedItems);
+  }, [save.placedItems]);
+
+  useEffect(() => {
+    engineRef.current?.setTimeMode(save.timeMode);
+  }, [save.timeMode]);
+
+  useEffect(() => {
+    engineRef.current?.setLightingSettings(save.lighting);
+  }, [save.lighting]);
+
+  useEffect(() => {
+    engineRef.current?.updateStatsSnapshot(save.stats, save.autoCare);
+  }, [save.stats, save.autoCare]);
+
+  // Real-time condition bars tick (every 500ms)
+  useEffect(() => {
+    if (!save.adopted) return;
+    const interval = window.setInterval(() => {
+      setSave((prev) => {
+        const s = prev.stats;
+        const sleeping = isSleeping;
+        const inWheel = wheelGame.active && !wheelGame.finished;
+
+        let nextHunger = Math.max(0, s.hunger - (inWheel ? 0.25 : sleeping ? 0.05 : 0.14));
+        let nextThirst = Math.max(0, s.thirst - (inWheel ? 0.35 : sleeping ? 0.06 : 0.18));
+        let nextSleepiness = sleeping
+          ? Math.max(0, s.sleepiness - 1.35)
+          : Math.min(100, s.sleepiness + (inWheel ? 0.45 : 0.12));
+
+        const needsLow = nextHunger < 25 || nextThirst < 25 || nextSleepiness > 82;
+        let nextHappiness = Math.max(
+          0,
+          Math.min(100, s.happiness + (needsLow ? -0.22 : sleeping ? 0.08 : -0.05))
+        );
+
+        // Auto Care Mode: smoothly maintains optimal cozy conditions while watching (0 coins earned)
+        if (prev.autoCare) {
+          if (nextHappiness < 92) nextHappiness = Math.min(96, nextHappiness + 0.45);
+          if (nextHunger < 84) nextHunger = Math.min(92, nextHunger + 0.4);
+          if (nextThirst < 84) nextThirst = Math.min(92, nextThirst + 0.4);
+          if (!sleeping && nextSleepiness > 38) {
+            nextSleepiness = Math.max(18, nextSleepiness - 0.35);
+          }
+        }
+
+        return {
+          ...prev,
+          stats: {
+            happiness: nextHappiness,
+            hunger: nextHunger,
+            thirst: nextThirst,
+            sleepiness: nextSleepiness,
+          },
+        };
+      });
+    }, 500);
+    return () => window.clearInterval(interval);
+  }, [save.adopted, isSleeping, wheelGame.active, wheelGame.finished]);
+
+  // Wake automatically once completely rested
+  useEffect(() => {
+    if (isSleeping && save.stats.sleepiness <= 3) {
+      engineRef.current?.commandToggleSleep();
+      const coinsGain = save.autoCare ? 0 : 5;
+      setSave((prev) => ({
+        ...prev,
+        coins: prev.coins + coinsGain,
+        stats: { ...prev.stats, happiness: Math.min(100, prev.stats.happiness + 8) },
+      }));
+      if (coinsGain > 0) {
+        cozyAudio.playCoinChime(false);
+        showToast(`${save.name} woke up fully rested! +5 coins`, 'sage');
+      }
+    }
+  }, [isSleeping, save.stats.sleepiness, save.name, save.autoCare, showToast]);
+
+  // ==================== WHEEL MINI-GAME LOGIC ====================
+
+  const startWheelGame = useCallback(() => {
+    const entered = engineRef.current?.enterWheelGame();
+    if (!entered) {
+      showToast('Place a Cedar Exercise Wheel in your room to sprint!', 'berry');
+      return;
+    }
+    setActiveDrawer('none');
+    setPlacingItemId(null);
+    setSelectedPlaced(null);
+    setInteractionMode('wheel_game');
+    setWheelGame({
+      ...INITIAL_WHEEL_STATE,
+      active: true,
+      speed: 35,
+    });
+    cozyAudio.playHappyChirp(2);
+  }, [showToast]);
+
+  const startWheelGameRef = useRef(startWheelGame);
+  startWheelGameRef.current = startWheelGame;
+
+  const handleWheelSprintTap = useCallback(() => {
+    setWheelGame((prev) => {
+      if (!prev.active || prev.finished) return prev;
+      const nextSpeed = Math.min(100, prev.speed + 15);
+      const inSweet = nextSpeed >= 52 && nextSpeed <= 88;
+      cozyAudio.playWoodTap(inSweet ? 1.35 : 1.0);
+      engineRef.current?.setWheelGameSpeed(nextSpeed);
+      return {
+        ...prev,
+        speed: nextSpeed,
+        sweetSpotHits: prev.sweetSpotHits + (inSweet ? 1 : 0),
+      };
+    });
+  }, []);
+
+  const handleExitWheelGame = useCallback(() => {
+    engineRef.current?.exitWheelGame();
+    setWheelGame(INITIAL_WHEEL_STATE);
+    setInteractionMode('care');
+    setCameraMode('room');
+  }, []);
+
+  useEffect(() => {
+    if (!wheelGame.active || wheelGame.finished) return;
+    let last = performance.now();
+    const id = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+
+      setWheelGame((prev) => {
+        if (!prev.active || prev.finished) return prev;
+        const nextTime = Math.max(0, prev.timeLeft - dt);
+        const decayedSpeed = Math.max(12, prev.speed - 28 * dt);
+        const metersDelta = (decayedSpeed / 100) * 2.4 * dt;
+        const nextDist = prev.distanceMeters + metersDelta;
+        engineRef.current?.setWheelGameSpeed(decayedSpeed);
+
+        if (nextTime <= 0) {
+          const isAuto = saveRef.current.autoCare;
+          const coinsEarned = isAuto
+            ? 0
+            : Math.max(12, Math.round(nextDist * 0.7 + prev.sweetSpotHits * 1.4));
+          if (coinsEarned > 0) cozyAudio.playCoinChime(true);
+          else cozyAudio.playHappyChirp(3);
+
+          setSave((s) => ({
+            ...s,
+            coins: s.coins + coinsEarned,
+            bestWheelDistance: Math.max(s.bestWheelDistance, nextDist),
+            stats: {
+              ...s.stats,
+              happiness: Math.min(100, s.stats.happiness + 18),
+              sleepiness: Math.min(100, s.stats.sleepiness + 10),
+            },
+          }));
+          return {
+            ...prev,
+            timeLeft: 0,
+            speed: 0,
+            distanceMeters: nextDist,
+            finished: true,
+            coinsEarned,
+          };
+        }
+
+        return {
+          ...prev,
+          timeLeft: nextTime,
+          speed: decayedSpeed,
+          distanceMeters: nextDist,
+        };
+      });
+    }, 33);
+    return () => window.clearInterval(id);
+  }, [wheelGame.active, wheelGame.finished]);
+
+  // ==================== HANDLERS ====================
+
+  const totalTreats = useMemo(
+    () =>
+      CATALOG_ITEMS.filter((i) => i.category === 'treat').reduce(
+        (sum, i) => sum + (save.inventory[i.id] ?? 0),
+        0
+      ),
+    [save.inventory]
+  );
+
+  const handleEnterHug = useCallback(() => {
+    setActiveDrawer('none');
+    setPlacingItemId(null);
+    setSelectedPlaced(null);
+    setInteractionMode('hug');
+    setCameraMode('hug');
+    engineRef.current?.enterHugMode();
+  }, []);
+
+  const handleExitHug = useCallback(() => {
+    engineRef.current?.exitHugMode();
+    setInteractionMode('care');
+    setCameraMode('room');
+  }, []);
+
+  const handleFeedTreat = useCallback(
+    (treatId: string) => {
+      if ((saveRef.current.inventory[treatId] ?? 0) <= 0) {
+        showToast('Out of that treat — visit the Shop to stock up!', 'berry');
+        return;
+      }
+      setSave((prev) => ({
+        ...prev,
+        inventory: {
+          ...prev.inventory,
+          [treatId]: Math.max(0, (prev.inventory[treatId] ?? 0) - 1),
+        },
+      }));
+      setActiveDrawer('none');
+      engineRef.current?.tossTreat(treatId);
+    },
+    [showToast]
+  );
+
+  const handleQuickTreat = useCallback(() => {
+    const ownedTreat = CATALOG_ITEMS.find(
+      (i) => i.category === 'treat' && (saveRef.current.inventory[i.id] ?? 0) > 0
+    );
+    if (!ownedTreat) {
+      setActiveDrawer('shop');
+      showToast('Your treat jar is empty — pick up fresh treats in the Shop!', 'amber');
+      return;
+    }
+    handleFeedTreat(ownedTreat.id);
+  }, [handleFeedTreat, showToast]);
+
+  const handleBuyItem = useCallback(
+    (item: CatalogItem) => {
+      if (saveRef.current.coins < item.price) return;
+      cozyAudio.playCoinChime(false);
+
+      if (item.category === 'wallpaper') {
+        setSave((prev) => ({
+          ...prev,
+          coins: prev.coins - item.price,
+          ownedWallpapers: Array.from(new Set([...prev.ownedWallpapers, item.id])),
+          activeWallpaper: item.id,
+        }));
+        showToast(`Applied new wallpaper: ${item.name}`, 'sage');
+        return;
+      }
+
+      if (item.category === 'floor') {
+        setSave((prev) => ({
+          ...prev,
+          coins: prev.coins - item.price,
+          ownedFloors: Array.from(new Set([...prev.ownedFloors, item.id])),
+          activeFloor: item.id,
+        }));
+        showToast(`Installed new floor: ${item.name}`, 'sage');
+        return;
+      }
+
+      if (item.category === 'wall_art') {
+        setSave((prev) => ({
+          ...prev,
+          coins: prev.coins - item.price,
+          ownedWallArt: Array.from(new Set([...prev.ownedWallArt, item.id])),
+          activeWallArt: item.id,
+        }));
+        showToast(`Hung new wall art: ${item.name}`, 'sage');
+        return;
+      }
+
+      setSave((prev) => ({
+        ...prev,
+        coins: prev.coins - item.price,
+        inventory: {
+          ...prev.inventory,
+          [item.id]: (prev.inventory[item.id] ?? 0) + 1,
+        },
+      }));
+      showToast(`Bought ${item.name} — added to Bag`, 'amber');
+    },
+    [showToast]
+  );
+
+  const handlePlaceFromInventory = useCallback((itemId: string) => {
+    const cat = CATALOG_BY_ID[itemId];
+    const defaultVariant = cat ? getItemVariant(cat)?.id : undefined;
+    setActiveDrawer('none');
+    setSelectedPlaced(null);
+    setInteractionMode('decorate');
+    setPlacingItemId(itemId);
+    setPlacingRotation(0);
+    setPlacingVariantId(defaultVariant);
+    engineRef.current?.startPlacingItem(itemId, 0, null, defaultVariant);
+  }, []);
+
+  const handleRotatePlacing = useCallback(() => {
+    if (!engineRef.current) return;
+    const next = engineRef.current.rotatePlacingItem();
+    setPlacingRotation(next);
+  }, []);
+
+  const handleSelectVariant = useCallback(
+    (variantId: string) => {
+      cozyAudio.playWoodTap(1.22);
+      if (placingItemId) {
+        setPlacingVariantId(variantId);
+        engineRef.current?.setPlacingVariant(variantId);
+        return;
+      }
+      if (selectedPlaced) {
+        setSave((prev) => ({
+          ...prev,
+          placedItems: prev.placedItems.map((p) =>
+            p.instanceId === selectedPlaced.instanceId ? { ...p, variantId } : p
+          ),
+        }));
+        setSelectedPlaced((prev) => (prev ? { ...prev, variantId } : null));
+      }
+    },
+    [placingItemId, selectedPlaced]
+  );
+
+  const handleMoveSelected = useCallback(() => {
+    if (!selectedPlaced) return;
+    setPlacingItemId(selectedPlaced.itemId);
+    setPlacingRotation(selectedPlaced.rotation);
+    setPlacingVariantId(selectedPlaced.variantId);
+    engineRef.current?.startPlacingItem(
+      selectedPlaced.itemId,
+      selectedPlaced.rotation,
+      selectedPlaced.instanceId,
+      selectedPlaced.variantId
+    );
+  }, [selectedPlaced]);
+
+  const handleStoreSelected = useCallback(() => {
+    if (!selectedPlaced) return;
+    const cat = CATALOG_BY_ID[selectedPlaced.itemId];
+    setSave((prev) => ({
+      ...prev,
+      placedItems: prev.placedItems.filter(
+        (p) => p.instanceId !== selectedPlaced.instanceId
+      ),
+      inventory: {
+        ...prev.inventory,
+        [selectedPlaced.itemId]: (prev.inventory[selectedPlaced.itemId] ?? 0) + 1,
+      },
+    }));
+    setSelectedPlaced(null);
+    cozyAudio.playWoodTap(0.8);
+    showToast(`Stored ${cat?.name ?? 'item'} back in Bag`, 'amber');
+  }, [selectedPlaced, showToast]);
+
+  const handleExitDecorate = useCallback(() => {
+    engineRef.current?.cancelPlacing();
+    engineRef.current?.setInteractionMode('care');
+    setInteractionMode('care');
+    setPlacingItemId(null);
+    setPlacingVariantId(undefined);
+    setSelectedPlaced(null);
+  }, []);
+
+  const handleToggleDecorate = useCallback(() => {
+    if (interactionMode === 'decorate') {
+      handleExitDecorate();
+    } else {
+      setActiveDrawer('none');
+      setInteractionMode('decorate');
+      engineRef.current?.setInteractionMode('decorate');
+    }
+  }, [interactionMode, handleExitDecorate]);
+
+  const handleToggleAutoCare = useCallback(() => {
+    setSave((prev) => {
+      const next = !prev.autoCare;
+      showToast(
+        next
+          ? 'Auto Care enabled — optimal cozy care (no coins earned)'
+          : 'Auto Care off — back to manual care & coin rewards',
+        next ? 'sage' : 'amber'
+      );
+      return { ...prev, autoCare: next };
+    });
+  }, [showToast]);
+
+  const handleToggleCamera = useCallback(() => {
+    setCameraMode((prev) => {
+      const next: CameraMode = prev === 'room' ? 'hamster' : 'room';
+      engineRef.current?.setCameraMode(next);
+      return next;
+    });
+  }, []);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+
+      if (e.code === 'Space' && wheelGame.active && !wheelGame.finished) {
+        e.preventDefault();
+        handleWheelSprintTap();
+      } else if (e.key === 'r' || e.key === 'R') {
+        if (interactionMode === 'decorate' && placingItemId) {
+          handleRotatePlacing();
+        }
+      } else if (e.key === 'h' || e.key === 'H') {
+        if (saveRef.current.adopted && !wheelGame.active && interactionMode !== 'hug') {
+          setDockCollapsed((c) => !c);
+        }
+      } else if (e.key === 'Escape') {
+        if (activeDrawer !== 'none') {
+          setActiveDrawer('none');
+        } else if (interactionMode === 'hug') {
+          handleExitHug();
+        } else if (placingItemId) {
+          engineRef.current?.cancelPlacing();
+          setPlacingItemId(null);
+        } else if (interactionMode === 'decorate') {
+          handleExitDecorate();
+        } else if (wheelGame.active) {
+          handleExitWheelGame();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    wheelGame.active,
+    wheelGame.finished,
+    interactionMode,
+    placingItemId,
+    activeDrawer,
+    handleWheelSprintTap,
+    handleRotatePlacing,
+    handleExitDecorate,
+    handleExitWheelGame,
+    handleExitHug,
+  ]);
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden">
+      {/* Isolated Full-Bleed Three.js Viewport */}
+      <div ref={canvasMountRef} className="fixed inset-0 w-full h-full" />
+
+      {/* Graceful WebGL Fallback */}
+      {webglError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#EAE5DC] p-6 text-center">
+          <div className="max-w-md rounded-2xl bg-[#FAF7F2] border border-[#DFD5C8] p-6 shadow-lg">
+            <h1 className="font-display text-2xl font-bold text-[#2C221E]">Nibbles &amp; Nook</h1>
+            <p className="mt-2 text-sm text-[#6B5749]">
+              WebGL 3D rendering is currently unavailable in this browser context. Please enable hardware acceleration or open in a WebGL-capable browser to visit your cozy hamster room.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Adoption Overlay on First Visit */}
+      {!save.adopted && !webglError && (
+        <AdoptionModal
+          selectedBreed={save.breed}
+          initialName={save.name}
+          onSelectBreed={(breed: HamsterBreedId) => {
+            cozyAudio.playHappyChirp(1);
+            setSave((prev) => ({ ...prev, breed }));
+          }}
+          onConfirmAdopt={(breed, name) => {
+            cozyAudio.playCoinChime(true);
+            setSave((prev) => ({ ...prev, breed, name, adopted: true }));
+            showToast(`Welcome home, ${name}! Stroke their fur or try Hug Mode.`, 'amber');
+          }}
+        />
+      )}
+
+      {/* Active Game HUD */}
+      {save.adopted && !webglError && (
+        <>
+          <StatusHud
+            name={save.name}
+            breed={save.breed}
+            coins={save.coins}
+            stats={save.stats}
+            isSleeping={isSleeping}
+            autoCare={save.autoCare}
+            timeLabel={timeLabel}
+            isNight={isNight}
+          />
+
+          {/* Subtle Top-Center Feedback Toast */}
+          {toast && (
+            <div
+              key={toast.id}
+              role="status"
+              className="fixed top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 py-2 rounded-xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_8px_22px_rgba(44,34,30,0.14)] text-xs font-semibold text-[#2C221E] whitespace-nowrap"
+            >
+              {toast.text}
+            </div>
+          )}
+
+          {/* Decorate Grid Toolbar */}
+          {interactionMode === 'decorate' && activeDrawer === 'none' && (
+            <DecorateBar
+              placingItemId={placingItemId}
+              placingRotation={placingRotation}
+              placingVariantId={placingVariantId}
+              selectedPlaced={selectedPlaced}
+              onRotate={handleRotatePlacing}
+              onSelectVariant={handleSelectVariant}
+              onMoveSelected={handleMoveSelected}
+              onStoreSelected={handleStoreSelected}
+              onCancelPlacing={() => {
+                engineRef.current?.cancelPlacing();
+                setPlacingItemId(null);
+                setPlacingVariantId(undefined);
+              }}
+              onOpenSurfaceTab={(tab) => {
+                setInventoryInitialTab(tab);
+                setActiveDrawer('inventory');
+              }}
+              onExitDecorate={handleExitDecorate}
+            />
+          )}
+
+          {/* Room Light Control Popover */}
+          {activeDrawer === 'lights' && (
+            <LightingPopover
+              timeMode={save.timeMode}
+              lighting={save.lighting}
+              onChangeTimeMode={(mode) => setSave((prev) => ({ ...prev, timeMode: mode }))}
+              onChangeLighting={(lighting) => setSave((prev) => ({ ...prev, lighting }))}
+              onClose={() => setActiveDrawer('none')}
+            />
+          )}
+
+          {/* Shop Drawer */}
+          {activeDrawer === 'shop' && (
+            <ShopDrawer
+              coins={save.coins}
+              inventory={save.inventory}
+              ownedWallpapers={save.ownedWallpapers}
+              ownedFloors={save.ownedFloors}
+              ownedWallArt={save.ownedWallArt}
+              onBuyItem={handleBuyItem}
+              onClose={() => setActiveDrawer('none')}
+            />
+          )}
+
+          {/* Inventory Drawer */}
+          {activeDrawer === 'inventory' && (
+            <InventoryDrawer
+              initialTab={inventoryInitialTab}
+              inventory={save.inventory}
+              ownedWallpapers={save.ownedWallpapers}
+              activeWallpaper={save.activeWallpaper}
+              ownedFloors={save.ownedFloors}
+              activeFloor={save.activeFloor}
+              ownedWallArt={save.ownedWallArt}
+              activeWallArt={save.activeWallArt}
+              onFeedTreat={handleFeedTreat}
+              onPlaceItem={handlePlaceFromInventory}
+              onSelectWallpaper={(wpId) => {
+                cozyAudio.playWoodTap(1.15);
+                setSave((prev) => ({ ...prev, activeWallpaper: wpId }));
+                const wp = CATALOG_BY_ID[wpId];
+                showToast(`Wallpaper changed to ${wp?.name ?? 'new style'}`, 'sage');
+              }}
+              onSelectFloor={(floorId) => {
+                cozyAudio.playWoodTap(1.05);
+                setSave((prev) => ({ ...prev, activeFloor: floorId }));
+                const fl = CATALOG_BY_ID[floorId];
+                showToast(`Floor changed to ${fl?.name ?? 'new style'}`, 'sage');
+              }}
+              onSelectWallArt={(artId) => {
+                cozyAudio.playWoodTap(1.25);
+                setSave((prev) => ({ ...prev, activeWallArt: artId }));
+                const art = CATALOG_BY_ID[artId];
+                showToast(`Wall art changed to ${art?.name ?? 'new print'}`, 'sage');
+              }}
+              onOpenShop={() => setActiveDrawer('shop')}
+              onClose={() => setActiveDrawer('none')}
+            />
+          )}
+
+          {/* Close-Up Hug Mode Bar, Wheel Mini-Game Overlay, OR Collapsible Bottom Dock */}
+          {interactionMode === 'hug' ? (
+            <HugModeHud
+              hamsterName={save.name}
+              autoCare={save.autoCare}
+              onTickle={() => engineRef.current?.triggerHugTickle()}
+              onResetAngle={() => engineRef.current?.resetHugCamera()}
+              onPutDown={handleExitHug}
+            />
+          ) : wheelGame.active ? (
+            <WheelMiniGameHud
+              hamsterName={save.name}
+              game={wheelGame}
+              bestDistance={save.bestWheelDistance}
+              autoCare={save.autoCare}
+              onSprintTap={handleWheelSprintTap}
+              onPlayAgain={startWheelGame}
+              onExit={handleExitWheelGame}
+            />
+          ) : (
+            <ActionDock
+              collapsed={dockCollapsed}
+              onToggleCollapse={() => setDockCollapsed((c) => !c)}
+              interactionMode={interactionMode}
+              activeDrawer={activeDrawer}
+              isSleeping={isSleeping}
+              autoCare={save.autoCare}
+              totalTreats={totalTreats}
+              cameraMode={cameraMode}
+              muted={save.muted}
+              onPet={() => engineRef.current?.triggerPetFromButton()}
+              onEnterHug={handleEnterHug}
+              onQuickTreat={handleQuickTreat}
+              onWater={() => {
+                const ok = engineRef.current?.commandDrink();
+                if (!ok) {
+                  showToast('Place a Glass Water Stand in your room to hydrate!', 'berry');
+                }
+              }}
+              onToggleSleep={() => {
+                engineRef.current?.commandToggleSleep();
+              }}
+              onStartWheelGame={startWheelGame}
+              onToggleAutoCare={handleToggleAutoCare}
+              onToggleDecorate={handleToggleDecorate}
+              onToggleShop={() => {
+                if (interactionMode === 'decorate') handleExitDecorate();
+                setActiveDrawer((d) => (d === 'shop' ? 'none' : 'shop'));
+              }}
+              onToggleInventory={() => {
+                setActiveDrawer((d) => (d === 'inventory' ? 'none' : 'inventory'));
+              }}
+              onToggleLights={() => {
+                setActiveDrawer((d) => (d === 'lights' ? 'none' : 'lights'));
+              }}
+              onToggleCamera={handleToggleCamera}
+              onToggleMute={() =>
+                setSave((prev) => ({ ...prev, muted: !prev.muted }))
+              }
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}

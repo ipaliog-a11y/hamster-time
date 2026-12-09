@@ -1,0 +1,175 @@
+import React, { useState } from 'react';
+import { Coins, X } from 'lucide-react';
+import { CATALOG_ITEMS } from '../game/catalog';
+import { CatalogItem, ItemCategory } from '../game/types';
+import { ItemThumbnail } from './ItemThumbnail';
+
+interface ShopDrawerProps {
+  coins: number;
+  inventory: Record<string, number>;
+  ownedWallpapers: string[];
+  ownedFloors: string[];
+  ownedWallArt: string[];
+  onBuyItem: (item: CatalogItem) => void;
+  onClose: () => void;
+}
+
+const TABS: Array<{ id: ItemCategory; label: string }> = [
+  { id: 'treat', label: 'Treats' },
+  { id: 'toy', label: 'Interactive Toys' },
+  { id: 'furniture', label: 'Furniture' },
+  { id: 'floor', label: 'Floors' },
+  { id: 'wallpaper', label: 'Wallpapers' },
+  { id: 'wall_art', label: 'Wall Art' },
+];
+
+export const ShopDrawer: React.FC<ShopDrawerProps> = ({
+  coins,
+  inventory,
+  ownedWallpapers,
+  ownedFloors,
+  ownedWallArt,
+  onBuyItem,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<ItemCategory>('treat');
+  const items = CATALOG_ITEMS.filter((i) => i.category === tab);
+
+  return (
+    <div
+      className="fixed bottom-[88px] left-1/2 -translate-x-1/2 z-30 w-[min(820px,94vw)] max-h-[60vh] flex flex-col rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#DFD5C8] shadow-[0_20px_50px_rgba(44,34,30,0.22)] text-[#2C221E] overflow-hidden"
+      role="dialog"
+      aria-label="Cozy Nook Shop"
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-[#E7DDD0]">
+        <div>
+          <h2 className="font-display text-lg font-bold leading-tight">Nook Boutique Shop</h2>
+          <p className="text-xs text-[#786353]">
+            Purchase treats, interactive toys, furniture, flooring, wallpapers, and framed wall art
+          </p>
+        </div>
+        <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-1.5 font-mono-num text-sm font-semibold text-[#8C5A16]">
+            <Coins className="w-4 h-4 text-[#D49B2A]" />
+            <span>{coins}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Shop"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Category Filter Tabs */}
+      <div className="px-5 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              tab === t.id
+                ? 'bg-[#2C221E] text-[#FAF7F2]'
+                : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Items Grid */}
+      <div className="p-5 pt-2 overflow-y-auto cozy-scroll grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {items.map((item) => {
+          const isSurface =
+            item.category === 'wallpaper' ||
+            item.category === 'floor' ||
+            item.category === 'wall_art';
+          const isOwnedSurface =
+            (item.category === 'wallpaper' && ownedWallpapers.includes(item.id)) ||
+            (item.category === 'floor' && ownedFloors.includes(item.id)) ||
+            (item.category === 'wall_art' && ownedWallArt.includes(item.id));
+          const bagCount = inventory[item.id] ?? 0;
+          const canAfford = coins >= item.price;
+
+          return (
+            <div
+              key={item.id}
+              className="rounded-xl bg-[#FFFDF9] border border-[#E6DCCF] p-3 flex items-start gap-3"
+            >
+              <ItemThumbnail item={item} size={52} />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-[#2C221E] truncate">{item.name}</h3>
+                  {bagCount > 0 && !isSurface && (
+                    <span className="text-[11px] text-[#7A6454] shrink-0 font-mono-num">
+                      {bagCount} in bag
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#6B5749] mt-0.5 leading-snug">{item.description}</p>
+                {item.category === 'treat' && (
+                  <div className="text-[11px] text-[#4A7C59] font-medium mt-1">
+                    +{item.hungerBoost ?? 0} Hunger · +{item.happinessBoost ?? 0} Joy
+                    {item.thirstBoost ? ` · +${item.thirstBoost} Thirst` : ''}
+                  </div>
+                )}
+                {(item.category === 'furniture' || item.category === 'toy') && (
+                  <div className="text-[11px] text-[#7A6454] font-medium mt-1 flex items-center gap-2">
+                    <span className="font-mono-num">
+                      {item.gridWidth ?? 1}×{item.gridDepth ?? 1} tile
+                    </span>
+                    {item.textureVariants && item.textureVariants.length > 1 && (
+                      <>
+                        <span>·</span>
+                        <span className="flex items-center gap-1">
+                          {item.textureVariants.slice(0, 4).map((v) => (
+                            <span
+                              key={v.id}
+                              className="inline-block w-2.5 h-2.5 rounded-[3px] border border-[#D4C7B7]"
+                              style={{ backgroundColor: v.primaryHex }}
+                              title={v.label}
+                            />
+                          ))}
+                          <span className="ml-0.5 text-[#6A5648]">
+                            {item.textureVariants.length} textures
+                          </span>
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <span className="font-mono-num text-xs font-semibold text-[#8C5A16]">
+                    {item.price === 0 ? 'Starter' : `${item.price} coins`}
+                  </span>
+                  {isOwnedSurface ? (
+                    <span className="text-xs font-semibold text-[#4A7C59]">Owned</span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!canAfford}
+                      onClick={() => onBuyItem(item)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        canAfford
+                          ? 'bg-[#C97A2B] hover:bg-[#AF661E] text-white'
+                          : 'bg-[#EBE3D7] text-[#9E8D7D] cursor-not-allowed'
+                      }`}
+                    >
+                      Buy
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

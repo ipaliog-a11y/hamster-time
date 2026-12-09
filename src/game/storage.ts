@@ -1,0 +1,107 @@
+import { STARTER_PLACED_ITEMS } from './catalog';
+import { GameSaveData } from './types';
+
+const STORAGE_KEY = 'nibbles_and_nook_save_v1';
+
+export function createDefaultSave(): GameSaveData {
+  return {
+    adopted: false,
+    breed: 'syrian',
+    name: 'Mochi',
+    coins: 120,
+    stats: {
+      happiness: 84,
+      hunger: 76,
+      thirst: 78,
+      sleepiness: 22,
+    },
+    petStreak: 0,
+    bestWheelDistance: 0,
+    activeWallpaper: 'wp_oat_linen',
+    activeFloor: 'fl_warm_oak',
+    activeWallArt: 'art_sun_hills',
+    timeMode: 'auto',
+    lighting: {
+      lampMode: 'auto',
+      lampBrightness: 0.85,
+      ceilingLightOn: false,
+    },
+    autoCare: false,
+    muted: false,
+    inventory: {
+      sunflower_seed: 6,
+      carrot_coin: 3,
+      strawberry_slice: 2,
+      play_ball: 1,
+      monstera_plant: 1,
+      rect_carpet: 1,
+    },
+    ownedWallpapers: ['wp_oat_linen'],
+    ownedFloors: ['fl_warm_oak'],
+    ownedWallArt: ['art_sun_hills'],
+    placedItems: STARTER_PLACED_ITEMS.map((item) => ({ ...item })),
+  };
+}
+
+export function loadGameSave(): GameSaveData {
+  const fallback = createDefaultSave();
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<GameSaveData>;
+    const rawPlaced =
+      Array.isArray(parsed.placedItems) && parsed.placedItems.length > 0
+        ? parsed.placedItems
+        : fallback.placedItems;
+
+    // Safely clamp any existing placed cedar_wheel (now 2x1) inside the 6x6 room grid
+    const sanitizedPlaced = rawPlaced.map((p) => {
+      if (p.itemId === 'cedar_wheel') {
+        const isRot = p.rotation === 90 || p.rotation === 270;
+        return {
+          ...p,
+          gridX: Math.min(p.gridX, isRot ? 5 : 4),
+          gridZ: Math.min(p.gridZ, isRot ? 4 : 5),
+        };
+      }
+      return p;
+    });
+
+    return {
+      ...fallback,
+      ...parsed,
+      stats: {
+        ...fallback.stats,
+        ...(parsed.stats ?? {}),
+      },
+      lighting: {
+        ...fallback.lighting,
+        ...(parsed.lighting ?? {}),
+      },
+      inventory: {
+        ...fallback.inventory,
+        ...(parsed.inventory ?? {}),
+      },
+      ownedWallpapers: Array.isArray(parsed.ownedWallpapers)
+        ? Array.from(new Set(['wp_oat_linen', ...parsed.ownedWallpapers]))
+        : fallback.ownedWallpapers,
+      ownedFloors: Array.isArray(parsed.ownedFloors)
+        ? Array.from(new Set(['fl_warm_oak', ...parsed.ownedFloors]))
+        : fallback.ownedFloors,
+      ownedWallArt: Array.isArray(parsed.ownedWallArt)
+        ? Array.from(new Set(['art_sun_hills', ...parsed.ownedWallArt]))
+        : fallback.ownedWallArt,
+      placedItems: sanitizedPlaced,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveGameData(data: GameSaveData): void {
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or sandbox errors
+  }
+}

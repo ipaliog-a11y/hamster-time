@@ -1,0 +1,634 @@
+import { CatalogItem, HamsterBreedId, HamsterBreedSpec, PlacedItem, TextureVariantOption } from './types';
+
+export const GRID_SIZE = 6; // 6x6 cozy floor tiles (each 1.0 unit)
+
+export const HAMSTER_BREEDS: Record<HamsterBreedId, HamsterBreedSpec> = {
+  syrian: {
+    id: 'syrian',
+    name: 'Golden Syrian',
+    subtitle: 'Warm cinnamon saddle, velvety cream belly, gentle & affectionate',
+    primaryColor: '#C98344',
+    secondaryColor: '#DDA163',
+    bellyColor: '#F7EFE4',
+    earInnerColor: '#E4A8A4',
+    scale: 1.05,
+    chubbiness: 1.0,
+    swatchHex: ['#C98344', '#F7EFE4'],
+  },
+  winter_white: {
+    id: 'winter_white',
+    name: 'Winter White Dwarf',
+    subtitle: 'Plump snowy silver-grey coat with a soft charcoal dorsal stripe',
+    primaryColor: '#D6D4D0',
+    secondaryColor: '#B5B4B0',
+    bellyColor: '#FAF9F6',
+    stripeColor: '#6A6A6C',
+    earInnerColor: '#D9A7A8',
+    scale: 0.94,
+    chubbiness: 1.12,
+    swatchHex: ['#D6D4D0', '#6A6A6C'],
+  },
+  roborovski: {
+    id: 'roborovski',
+    name: 'Roborovski Dwarf',
+    subtitle: 'Petite sandy honey coat with signature white eyebrows and speedy paws',
+    primaryColor: '#D2A673',
+    secondaryColor: '#B98A54',
+    bellyColor: '#FCF8F0',
+    eyebrowColor: '#FFFDF8',
+    earInnerColor: '#DFABA2',
+    scale: 0.85,
+    chubbiness: 1.04,
+    swatchHex: ['#D2A673', '#FFFDF8'],
+  },
+};
+
+const WOOD_VARIANTS: TextureVariantOption[] = [
+  { id: 'honey_oak', label: 'Honey Oak', primaryHex: '#BC8C5B', secondaryHex: '#7D5436', pattern: 'solid' },
+  { id: 'smoked_walnut', label: 'Smoked Walnut', primaryHex: '#6F4C35', secondaryHex: '#4A3121', pattern: 'solid' },
+  { id: 'cream_birch', label: 'Nordic Birch', primaryHex: '#DFC9AA', secondaryHex: '#B69973', pattern: 'solid' },
+  { id: 'sage_painted', label: 'Sage Painted', primaryHex: '#849E88', secondaryHex: '#5C7461', pattern: 'solid' },
+];
+
+const FABRIC_SOFA_VARIANTS: TextureVariantOption[] = [
+  { id: 'oat_linen', label: 'Oat Linen', primaryHex: '#E9DFCF', secondaryHex: '#B68A5D', pattern: 'solid' },
+  { id: 'sage_velvet', label: 'Sage Velvet', primaryHex: '#78967E', secondaryHex: '#6F4C35', pattern: 'corduroy' },
+  { id: 'rust_corduroy', label: 'Rust Corduroy', primaryHex: '#B86549', secondaryHex: '#7D5436', pattern: 'corduroy' },
+  { id: 'indigo_weave', label: 'Dusk Indigo', primaryHex: '#566885', secondaryHex: '#8C623D', pattern: 'solid' },
+];
+
+const CARPET_VARIANTS: TextureVariantOption[] = [
+  { id: 'nordic_diamond', label: 'Nordic Diamond', primaryHex: '#EFE6D8', secondaryHex: '#9C7E63', pattern: 'diamond' },
+  { id: 'terracotta_kilim', label: 'Terracotta Kilim', primaryHex: '#C87355', secondaryHex: '#F0DEC8', pattern: 'kilim' },
+  { id: 'sage_botanical', label: 'Sage Botanical', primaryHex: '#7D9982', secondaryHex: '#E9EFE6', pattern: 'botanical' },
+  { id: 'cozy_plaid', label: 'Walnut Plaid', primaryHex: '#C79B6B', secondaryHex: '#5A4638', pattern: 'plaid' },
+];
+
+const RUG_VARIANTS: TextureVariantOption[] = [
+  { id: 'terracotta_rings', label: 'Terracotta Braid', primaryHex: '#C87D55', secondaryHex: '#EBDCC8', pattern: 'rings' },
+  { id: 'sage_rings', label: 'Sage Meadow', primaryHex: '#78967E', secondaryHex: '#EFF2EA', pattern: 'rings' },
+  { id: 'coastal_rings', label: 'Coastal Slate', primaryHex: '#64839E', secondaryHex: '#EAE5DC', pattern: 'rings' },
+  { id: 'honey_rings', label: 'Honey Oat', primaryHex: '#D1A054', secondaryHex: '#F7EFE0', pattern: 'rings' },
+];
+
+const POUF_VARIANTS: TextureVariantOption[] = [
+  { id: 'meadow_sage', label: 'Meadow Sage', primaryHex: '#7D9985', secondaryHex: '#EFE6D8', pattern: 'corduroy' },
+  { id: 'warm_blush', label: 'Dusty Blush', primaryHex: '#CF8F84', secondaryHex: '#F5ECE2', pattern: 'corduroy' },
+  { id: 'honey_ochre', label: 'Honey Ochre', primaryHex: '#D49E48', secondaryHex: '#F6EEDB', pattern: 'corduroy' },
+  { id: 'slate_blue', label: 'Twilight Slate', primaryHex: '#637691', secondaryHex: '#E8E3DA', pattern: 'corduroy' },
+];
+
+const HIDEOUT_VARIANTS: TextureVariantOption[] = [
+  { id: 'oak_blush', label: 'Oak & Blush', primaryHex: '#BC8C5B', secondaryHex: '#D98B7C', pattern: 'solid' },
+  { id: 'walnut_sage', label: 'Walnut & Sage', primaryHex: '#755037', secondaryHex: '#7F9E84', pattern: 'solid' },
+  { id: 'birch_honey', label: 'Birch & Honey', primaryHex: '#DFC7A5', secondaryHex: '#E0B263', pattern: 'solid' },
+];
+
+export const CATALOG_ITEMS: CatalogItem[] = [
+  // ==================== TREATS ====================
+  {
+    id: 'sunflower_seed',
+    name: 'Sunflower Seeds',
+    category: 'treat',
+    price: 8,
+    description: 'Crunchy roasted striped seeds. Every hamster’s classic favorite.',
+    accentHex: '#4F4942',
+    secondaryHex: '#E8DFCF',
+    hungerBoost: 18,
+    happinessBoost: 10,
+  },
+  {
+    id: 'carrot_coin',
+    name: 'Sweet Carrot Coins',
+    category: 'treat',
+    price: 12,
+    description: 'Crisp garden carrot slices packed with sweet crunch.',
+    accentHex: '#E07A38',
+    secondaryHex: '#6E9958',
+    hungerBoost: 24,
+    happinessBoost: 12,
+    thirstBoost: 6,
+  },
+  {
+    id: 'strawberry_slice',
+    name: 'Fresh Strawberry',
+    category: 'treat',
+    price: 18,
+    description: 'Juicy ruby berry wedge that boosts mood and hydrates too.',
+    accentHex: '#C94A4A',
+    secondaryHex: '#5D8C51',
+    hungerBoost: 20,
+    happinessBoost: 22,
+    thirstBoost: 16,
+  },
+  {
+    id: 'yogurt_drop',
+    name: 'Vanilla Yogurt Drops',
+    category: 'treat',
+    price: 22,
+    description: 'Creamy melt-in-mouth bites for an instant bliss boost.',
+    accentHex: '#F3E7D3',
+    secondaryHex: '#D8B98E',
+    hungerBoost: 16,
+    happinessBoost: 28,
+  },
+  {
+    id: 'honey_biscuit',
+    name: 'Honey Oat Biscuit',
+    category: 'treat',
+    price: 28,
+    description: 'Hearty baked oat star glazed with clover honey.',
+    accentHex: '#C98A3A',
+    secondaryHex: '#EDD3A2',
+    hungerBoost: 38,
+    happinessBoost: 20,
+  },
+
+  // ==================== INTERACTIVE TOYS ====================
+  {
+    id: 'cedar_wheel',
+    name: 'Deluxe Exercise Wheel',
+    category: 'toy',
+    price: 65,
+    description: 'Generous, ergonomic wide-track cedar wheel with cork grip for comfy sprints.',
+    accentHex: '#B67B4B',
+    secondaryHex: '#D8B288',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'wheel',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'play_ball',
+    name: 'Rolling Jingle Ball',
+    category: 'toy',
+    price: 45,
+    description: 'Physics-rolling play ball your hamster pushes around the room.',
+    accentHex: '#D98B5F',
+    secondaryHex: '#F3DFC8',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'ball',
+    textureVariants: POUF_VARIANTS,
+  },
+  {
+    id: 'cork_tunnel',
+    name: 'Natural Cork Tunnel',
+    category: 'toy',
+    price: 55,
+    description: 'Hollow mossy bark tunnel with peepholes for curious exploring.',
+    accentHex: '#7A5B44',
+    secondaryHex: '#6F8B5D',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'tunnel',
+  },
+  {
+    id: 'wooden_seesaw',
+    name: 'Oak Balance Seesaw',
+    category: 'toy',
+    price: 60,
+    description: 'Hinged wooden rocker that tilts with physics when nudged.',
+    accentHex: '#C49563',
+    secondaryHex: '#94683E',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'seesaw',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'climbing_bridge',
+    name: 'Pastel Arch Bridge',
+    category: 'toy',
+    price: 75,
+    description: 'Curved dowel ladder bridge for climbing adventures and cozy shade.',
+    accentHex: '#84A38C',
+    secondaryHex: '#D9A773',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'tunnel',
+  },
+
+  // ==================== FURNITURE & DECOR ====================
+  {
+    id: 'rect_carpet',
+    name: 'Woven Area Carpet',
+    category: 'furniture',
+    price: 55,
+    description: 'Plush 3×2 rectangular fringed carpet with 4 selectable woven textures.',
+    accentHex: '#C87355',
+    secondaryHex: '#EFE6D8',
+    gridWidth: 3,
+    gridDepth: 2,
+    walkable: true,
+    interactiveRole: 'decor',
+    textureVariants: CARPET_VARIANTS,
+  },
+  {
+    id: 'cozy_sofa',
+    name: 'Scandinavian Lounge Sofa',
+    category: 'furniture',
+    price: 95,
+    description: 'Upholstered miniature oak sofa with plump cushions and 4 fabric finishes.',
+    accentHex: '#78967E',
+    secondaryHex: '#B68A5D',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'decor',
+    textureVariants: FABRIC_SOFA_VARIANTS,
+  },
+  {
+    id: 'coffee_table',
+    name: 'Oak Tea Coffee Table',
+    category: 'furniture',
+    price: 65,
+    description: 'Low slatted timber table styled with a miniature stoneware mug & book.',
+    accentHex: '#BC8C5B',
+    secondaryHex: '#EFE6D8',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'decor',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'record_console',
+    name: 'Vinyl Hi-Fi Credenza',
+    category: 'furniture',
+    price: 110,
+    description: 'Mid-century audio cabinet with brass turntable and stacked vinyl sleeves.',
+    accentHex: '#7D5436',
+    secondaryHex: '#D4A84E',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'decor',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'wooden_loft',
+    name: 'Lookout Play Loft',
+    category: 'furniture',
+    price: 80,
+    description: 'Elevated timber perch with climbing ramp and plush felt top cushion.',
+    accentHex: '#C49563',
+    secondaryHex: '#849E88',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'decor',
+    textureVariants: HIDEOUT_VARIANTS,
+  },
+  {
+    id: 'hideout_bed',
+    name: 'Woven Hideout Nest',
+    category: 'furniture',
+    price: 55,
+    description: 'Snug domed wood & quilted nest where your hamster curls up to nap.',
+    accentHex: '#C59A6C',
+    secondaryHex: '#D98B7C',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'bed',
+    textureVariants: HIDEOUT_VARIANTS,
+  },
+  {
+    id: 'water_station',
+    name: 'Glass Water Stand',
+    category: 'furniture',
+    price: 40,
+    description: 'Brass-spout glass sipper on an oak frame. Click to hydrate.',
+    accentHex: '#7CB3CC',
+    secondaryHex: '#B68A5D',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'water',
+  },
+  {
+    id: 'food_bowl',
+    name: 'Glazed Ceramic Bowl',
+    category: 'furniture',
+    price: 35,
+    description: 'Speckled stoneware dish brimming with wholesome grains.',
+    accentHex: '#5E8075',
+    secondaryHex: '#E8DEC8',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'food',
+  },
+  {
+    id: 'floor_lamp',
+    name: 'Brass Linen Floor Lamp',
+    category: 'furniture',
+    price: 70,
+    description: 'Casts a warm conical tungsten glow automatically at dusk & night.',
+    accentHex: '#D9A84E',
+    secondaryHex: '#F2E7D3',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'lamp',
+  },
+  {
+    id: 'woven_rug',
+    name: 'Braided Round Rug',
+    category: 'furniture',
+    price: 45,
+    description: 'Soft circular braided rug with 4 colorways your hamster can scurry over.',
+    accentHex: '#C87D55',
+    secondaryHex: '#EBDCC8',
+    gridWidth: 2,
+    gridDepth: 2,
+    walkable: true,
+    interactiveRole: 'decor',
+    textureVariants: RUG_VARIANTS,
+  },
+  {
+    id: 'monstera_plant',
+    name: 'Potted Monstera',
+    category: 'furniture',
+    price: 50,
+    description: 'Lush miniature botanical plant in a matte terracotta pot.',
+    accentHex: '#4E7D57',
+    secondaryHex: '#C26D4A',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'decor',
+  },
+  {
+    id: 'mini_bookshelf',
+    name: 'Oak Story Bookshelf',
+    category: 'furniture',
+    price: 90,
+    description: 'Handcrafted miniature bookcase with 4 timber finishes & clothbound books.',
+    accentHex: '#9C6C44',
+    secondaryHex: '#52778A',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'decor',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'cushion_pouf',
+    name: 'Knitted Meadow Pouf',
+    category: 'furniture',
+    price: 55,
+    description: 'Plush tufted linen ottoman with 4 cozy upholstery textures.',
+    accentHex: '#7A9682',
+    secondaryHex: '#E8DFCF',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'decor',
+    textureVariants: POUF_VARIANTS,
+  },
+  {
+    id: 'fairy_lantern',
+    name: 'Glow Firefly Lantern',
+    category: 'furniture',
+    price: 85,
+    description: 'Walnut glass lantern that shimmers softly in twilight and night.',
+    accentHex: '#E5B24C',
+    secondaryHex: '#6F503B',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'lamp',
+  },
+
+  // ==================== FLOOR TYPES ====================
+  {
+    id: 'fl_warm_oak',
+    name: 'Honey Oak Planks',
+    category: 'floor',
+    price: 0,
+    description: 'Classic warm satin oak hardwood floorboards with soft grain.',
+    accentHex: '#C8A074',
+    secondaryHex: '#9C734B',
+    floorStyle: 'warm_oak',
+  },
+  {
+    id: 'fl_birch_herringbone',
+    name: 'Birch Herringbone',
+    category: 'floor',
+    price: 65,
+    description: 'Airy Scandinavian pale birch parquet laid in classic herringbone.',
+    accentHex: '#E2CEB0',
+    secondaryHex: '#C5AC87',
+    floorStyle: 'birch_herringbone',
+  },
+  {
+    id: 'fl_smoked_walnut',
+    name: 'Smoked Walnut',
+    category: 'floor',
+    price: 75,
+    description: 'Rich espresso-tinted walnut timber planks for moody lamp-lit evenings.',
+    accentHex: '#6D4B35',
+    secondaryHex: '#483021',
+    floorStyle: 'smoked_walnut',
+  },
+  {
+    id: 'fl_terracotta_tile',
+    name: 'Sunbaked Terracotta',
+    category: 'floor',
+    price: 70,
+    description: 'Hand-pressed clay courtyard tiles with warm sandy lime grout.',
+    accentHex: '#C47755',
+    secondaryHex: '#DECDBB',
+    floorStyle: 'terracotta_tile',
+  },
+  {
+    id: 'fl_tatami_weave',
+    name: 'Woven Tatami Mats',
+    category: 'floor',
+    price: 85,
+    description: 'Calm Japanese rush-straw mats edged with deep forest cotton trim.',
+    accentHex: '#C8C395',
+    secondaryHex: '#4B5B45',
+    floorStyle: 'tatami_weave',
+  },
+  {
+    id: 'fl_sage_checker',
+    name: 'Cream & Sage Check',
+    category: 'floor',
+    price: 80,
+    description: 'Vintage cottage diagonal stone tiles in soft cream and eucalyptus.',
+    accentHex: '#B6C7B5',
+    secondaryHex: '#F0EAE0',
+    floorStyle: 'sage_checker',
+  },
+
+  // ==================== WALLPAPERS ====================
+  {
+    id: 'wp_oat_linen',
+    name: 'Warm Oat Linen',
+    category: 'wallpaper',
+    price: 0,
+    description: 'Soft woven cream plaster with delicate flax texture.',
+    accentHex: '#EFE7DA',
+    secondaryHex: '#DFD2BE',
+    wallpaperStyle: 'oat_linen',
+  },
+  {
+    id: 'wp_sage_stripe',
+    name: 'Sage Botanical Stripe',
+    category: 'wallpaper',
+    price: 55,
+    description: 'Serene cottage vertical stripes in muted eucalyptus and cream.',
+    accentHex: '#C6D4C2',
+    secondaryHex: '#EDF0E8',
+    wallpaperStyle: 'sage_stripe',
+  },
+  {
+    id: 'wp_honey_gingham',
+    name: 'Honeycomb Gingham',
+    category: 'wallpaper',
+    price: 65,
+    description: 'Cheerful sunlit apricot-and-butter woven cottage check.',
+    accentHex: '#E9C896',
+    secondaryHex: '#FAF0DC',
+    wallpaperStyle: 'honey_gingham',
+  },
+  {
+    id: 'wp_starry_dusk',
+    name: 'Starry Dusk Nursery',
+    category: 'wallpaper',
+    price: 85,
+    description: 'Dreamy slate-indigo twilight sky dotted with brushed gold stars.',
+    accentHex: '#3C4B66',
+    secondaryHex: '#E0BE74',
+    wallpaperStyle: 'starry_dusk',
+  },
+  {
+    id: 'wp_terracotta_arch',
+    name: 'Terracotta Arch Tile',
+    category: 'wallpaper',
+    price: 75,
+    description: 'Modern mid-century geometric arches in clay, blush, and sand.',
+    accentHex: '#D0886B',
+    secondaryHex: '#F0DEC9',
+    wallpaperStyle: 'terracotta_arch',
+  },
+  {
+    id: 'wp_cedar_slats',
+    name: 'Japanese Cedar Slats',
+    category: 'wallpaper',
+    price: 95,
+    description: 'Architectural warm vertical hinoki timber slats for serene calm.',
+    accentHex: '#B6865A',
+    secondaryHex: '#8C623D',
+    wallpaperStyle: 'cedar_slats',
+  },
+
+  // ==================== WALL ART ====================
+  {
+    id: 'art_sun_hills',
+    name: 'Sunlit Hills Print',
+    category: 'wall_art',
+    price: 0,
+    description: 'Minimalist framed terracotta sun over rolling sage meadows.',
+    accentHex: '#D98B5F',
+    secondaryHex: '#78967B',
+    wallArtStyle: 'sun_hills',
+  },
+  {
+    id: 'art_botanical_fern',
+    name: 'Pressed Fern Study',
+    category: 'wall_art',
+    price: 45,
+    description: 'Herbarium-style botanical illustration on warm cotton archival paper.',
+    accentHex: '#4E7A56',
+    secondaryHex: '#F5EFE4',
+    wallArtStyle: 'botanical_fern',
+  },
+  {
+    id: 'art_starry_moon',
+    name: 'Golden Moon & Stars',
+    category: 'wall_art',
+    price: 55,
+    description: 'Midnight indigo gouache night sky with gilded crescent moon.',
+    accentHex: '#283652',
+    secondaryHex: '#EAC46E',
+    wallArtStyle: 'starry_moon',
+  },
+  {
+    id: 'art_hamster_folk',
+    name: 'Sunflower Hamster Folk',
+    category: 'wall_art',
+    price: 65,
+    description: 'Charming folk-art portrait of a plump hamster holding a sunflower.',
+    accentHex: '#D99B43',
+    secondaryHex: '#C97B48',
+    wallArtStyle: 'hamster_folk',
+  },
+  {
+    id: 'art_indigo_waves',
+    name: 'Calm Indigo Waves',
+    category: 'wall_art',
+    price: 55,
+    description: 'Japanese woodblock-inspired serene ocean swells beneath a cream sky.',
+    accentHex: '#4A6E8C',
+    secondaryHex: '#F0E5D3',
+    wallArtStyle: 'indigo_waves',
+  },
+  {
+    id: 'art_terracotta_geo',
+    name: 'Bauhaus Clay Arches',
+    category: 'wall_art',
+    price: 60,
+    description: 'Warm architectural mid-century composition in clay, charcoal, and sand.',
+    accentHex: '#C46E4E',
+    secondaryHex: '#3B302A',
+    wallArtStyle: 'terracotta_geo',
+  },
+];
+
+export const CATALOG_BY_ID: Record<string, CatalogItem> = Object.fromEntries(
+  CATALOG_ITEMS.map((item) => [item.id, item])
+);
+
+export const STARTER_PLACED_ITEMS: PlacedItem[] = [
+  { instanceId: 'starter_bed', itemId: 'hideout_bed', gridX: 0, gridZ: 0, rotation: 0, variantId: 'oak_blush' },
+  { instanceId: 'starter_wheel', itemId: 'cedar_wheel', gridX: 4, gridZ: 0, rotation: 0, variantId: 'honey_oak' },
+  { instanceId: 'starter_lamp', itemId: 'floor_lamp', gridX: 0, gridZ: 4, rotation: 0 },
+  { instanceId: 'starter_water', itemId: 'water_station', gridX: 2, gridZ: 0, rotation: 0 },
+  { instanceId: 'starter_bowl', itemId: 'food_bowl', gridX: 1, gridZ: 2, rotation: 0 },
+  { instanceId: 'starter_rug', itemId: 'woven_rug', gridX: 2, gridZ: 2, rotation: 0, variantId: 'terracotta_rings' },
+];
+
+export function getItemVariant(item: CatalogItem, variantId?: string): TextureVariantOption | null {
+  if (!item.textureVariants || item.textureVariants.length === 0) return null;
+  return item.textureVariants.find((v) => v.id === variantId) ?? item.textureVariants[0];
+}
+
+export function getItemFootprint(
+  item: CatalogItem,
+  rotation: 0 | 90 | 180 | 270
+): { w: number; d: number } {
+  const baseW = item.gridWidth ?? 1;
+  const baseD = item.gridDepth ?? 1;
+  if (rotation === 90 || rotation === 270) {
+    return { w: baseD, d: baseW };
+  }
+  return { w: baseW, d: baseD };
+}
+
+export function getOccupiedCells(placed: PlacedItem): Array<{ x: number; z: number }> {
+  const item = CATALOG_BY_ID[placed.itemId];
+  if (!item) return [];
+  const { w, d } = getItemFootprint(item, placed.rotation);
+  const cells: Array<{ x: number; z: number }> = [];
+  for (let dx = 0; dx < w; dx++) {
+    for (let dz = 0; dz < d; dz++) {
+      cells.push({ x: placed.gridX + dx, z: placed.gridZ + dz });
+    }
+  }
+  return cells;
+}
+
+export function gridToWorldCenter(
+  gridX: number,
+  gridZ: number,
+  w: number,
+  d: number
+): { x: number; z: number } {
+  const half = GRID_SIZE / 2;
+  return {
+    x: -half + gridX + w * 0.5,
+    z: -half + gridZ + d * 0.5,
+  };
+}

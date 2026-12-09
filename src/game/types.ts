@@ -1,0 +1,148 @@
+export type HamsterBreedId = 'syrian' | 'winter_white' | 'roborovski';
+
+export interface HamsterBreedSpec {
+  id: HamsterBreedId;
+  name: string;
+  subtitle: string;
+  primaryColor: string;
+  secondaryColor: string;
+  bellyColor: string;
+  stripeColor?: string;
+  eyebrowColor?: string;
+  earInnerColor: string;
+  scale: number;
+  chubbiness: number;
+  swatchHex: [string, string];
+}
+
+export interface HamsterStats {
+  happiness: number; // 0-100 (higher = happier)
+  hunger: number; // 0-100 (higher = fuller / well-fed)
+  thirst: number; // 0-100 (higher = hydrated)
+  sleepiness: number; // 0-100 (higher = sleepier / needs nap)
+}
+
+export type HamsterMood =
+  | 'ecstatic'
+  | 'happy'
+  | 'curious'
+  | 'eating'
+  | 'drinking'
+  | 'napping'
+  | 'running'
+  | 'hungry'
+  | 'thirsty'
+  | 'sleepy';
+
+export type ItemCategory = 'treat' | 'toy' | 'furniture' | 'wallpaper' | 'floor' | 'wall_art';
+
+export type FloorStyle =
+  | 'warm_oak'
+  | 'birch_herringbone'
+  | 'smoked_walnut'
+  | 'terracotta_tile'
+  | 'tatami_weave'
+  | 'sage_checker';
+
+export type WallArtStyle =
+  | 'sun_hills'
+  | 'botanical_fern'
+  | 'starry_moon'
+  | 'hamster_folk'
+  | 'indigo_waves'
+  | 'terracotta_geo';
+
+export interface TextureVariantOption {
+  id: string;
+  label: string;
+  primaryHex: string;
+  secondaryHex: string;
+  pattern?: 'solid' | 'diamond' | 'kilim' | 'botanical' | 'plaid' | 'rings' | 'corduroy';
+}
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  category: ItemCategory;
+  price: number;
+  description: string;
+  accentHex: string;
+  secondaryHex: string;
+  // Treat stats
+  hungerBoost?: number;
+  happinessBoost?: number;
+  thirstBoost?: number;
+  // Placement properties for furniture/toys
+  gridWidth?: number;
+  gridDepth?: number;
+  walkable?: boolean; // e.g., rugs & carpets
+  interactiveRole?: 'wheel' | 'water' | 'food' | 'bed' | 'ball' | 'seesaw' | 'tunnel' | 'lamp' | 'decor';
+  // Customizable texture/finish options for furniture & carpets
+  textureVariants?: TextureVariantOption[];
+  // Surface & wall art styles
+  wallpaperStyle?: 'oat_linen' | 'sage_stripe' | 'honey_gingham' | 'starry_dusk' | 'terracotta_arch' | 'cedar_slats';
+  floorStyle?: FloorStyle;
+  wallArtStyle?: WallArtStyle;
+}
+
+export interface PlacedItem {
+  instanceId: string;
+  itemId: string;
+  gridX: number; // 0..5
+  gridZ: number; // 0..5
+  rotation: 0 | 90 | 180 | 270;
+  variantId?: string;
+}
+
+export type TimeMode = 'auto' | 'morning' | 'dusk' | 'night';
+
+export type LampMode = 'auto' | 'on' | 'off';
+
+export interface LightingSettings {
+  lampMode: LampMode;
+  lampBrightness: number; // 0.2 .. 1.0
+  ceilingLightOn: boolean;
+}
+
+export type CameraMode = 'room' | 'hamster' | 'wheel' | 'hug';
+
+export type InteractionMode = 'care' | 'decorate' | 'wheel_game' | 'hug';
+
+export interface WheelGameState {
+  active: boolean;
+  timeLeft: number; // seconds
+  duration: number;
+  speed: number; // 0..100 normalized cadence gauge
+  distanceMeters: number;
+  sweetSpotHits: number;
+  finished: boolean;
+  coinsEarned: number;
+}
+
+export interface GameSaveData {
+  adopted: boolean;
+  breed: HamsterBreedId;
+  name: string;
+  coins: number;
+  stats: HamsterStats;
+  petStreak: number;
+  bestWheelDistance: number;
+  activeWallpaper: string;
+  activeFloor: string;
+  activeWallArt: string;
+  timeMode: TimeMode;
+  lighting: LightingSettings;
+  autoCare: boolean;
+  muted: boolean;
+  inventory: Record<string, number>; // itemId -> count (treats + unplaced items)
+  ownedWallpapers: string[];
+  ownedFloors: string[];
+  ownedWallArt: string[];
+  placedItems: PlacedItem[];
+}
+
+export interface FloatingToast {
+  id: number;
+  text: string;
+  tone: 'amber' | 'sage' | 'sky' | 'berry';
+}
