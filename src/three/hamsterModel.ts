@@ -779,19 +779,20 @@ export class ProceduralHamster {
   }
 
   private createTorsoGeometry(): THREE.BufferGeometry {
-    const points: THREE.Vector2[] = [];
-    const steps = 22;
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const y = (t - 0.5) * 0.66;
-      const sinCurve = Math.sin(t * Math.PI);
-      const pearBias = 1.0 + 0.18 * Math.sin((1 - t) * Math.PI * 0.85);
-      const radius = Math.max(0.005, sinCurve * 0.255 * pearBias);
-      points.push(new THREE.Vector2(radius, y));
+    // Sculpt from an upright SphereGeometry so v=1 sits on the dorsal back and v=0 on the belly,
+    // aligning breed coat gradients (cinnamon saddle, flanks, cream belly) and fur UVs seamlessly.
+    const geo = new THREE.SphereGeometry(1, 36, 26);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      const t = (pz + 1) * 0.5; // 0 at rump -> 1 at chest
+      const pearBias = 1.0 + 0.16 * Math.sin((1 - t) * Math.PI * 0.85);
+      const ySculpt = py < 0 ? 0.92 : 1.03;
+      pos.setXYZ(i, px * 0.265 * pearBias, py * 0.232 * pearBias * ySculpt, pz * 0.335);
     }
-    const geo = new THREE.LatheGeometry(points, 32);
-    geo.rotateX(Math.PI / 2);
-    geo.scale(1.04, 0.9, 1.0);
+    pos.needsUpdate = true;
     geo.computeVertexNormals();
     return geo;
   }
