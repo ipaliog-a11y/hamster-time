@@ -28,28 +28,23 @@ const FloatingStatBar: React.FC<FloatingBarProps> = ({
 }) => {
   const rounded = Math.round(value);
   return (
-    <div className="flex items-center gap-2 min-w-[126px] sm:min-w-[144px]">
-      <span
-        className="w-6 h-6 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8]/80 shadow-sm flex items-center justify-center shrink-0"
-        aria-hidden="true"
-      >
+    <div className="flex items-center gap-2 min-w-[138px] sm:min-w-[152px] px-2.5 py-1.5 rounded-full bg-[rgba(250,247,242,0.9)] border border-[#DFD5C8]/85 shadow-sm">
+      <span className="shrink-0 flex items-center justify-center" aria-hidden="true">
         {icon}
       </span>
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-1 text-[11px] leading-none">
-          <span className="font-semibold text-[#2C221E] drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)] truncate">
-            {label}
-          </span>
+          <span className="font-semibold text-[#2C221E] truncate">{label}</span>
           <span
-            className={`font-mono-num font-bold drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)] ${
-              urgent ? 'text-[#B53D37]' : 'text-[#3D2F26]'
+            className={`font-mono-num font-bold ${
+              urgent ? 'text-[#B53D37]' : 'text-[#4D3D33]'
             }`}
           >
             {rounded}%
           </span>
         </div>
         <div
-          className="mt-1 h-2 w-full rounded-full bg-[rgba(232,223,210,0.88)] border border-[rgba(255,255,255,0.55)] shadow-sm overflow-hidden"
+          className="mt-1 h-1.5 w-full rounded-full bg-[#E8DFD2] overflow-hidden"
           role="progressbar"
           aria-label={label}
           aria-valuenow={rounded}
