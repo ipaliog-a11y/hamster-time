@@ -29,7 +29,8 @@ export type HamsterPose =
   | 'meerkat'
   | 'pancake'
   | 'sand_roll'
-  | 'dig';
+  | 'dig'
+  | 'groove';
 
 export type FurRegion = 'torso' | 'belly' | 'head';
 
@@ -1795,6 +1796,18 @@ export class ProceduralHamster {
       this.paws[1].position.set(0.11, 0.05 + Math.max(0, -Math.sin(d)) * 0.06, 0.2 - Math.cos(d) * 0.07);
       this.paws[2].position.set(-0.145, 0.05, -0.16);
       this.paws[3].position.set(0.145, 0.05, -0.16);
+    } else if (pose === 'groove') {
+      // Rhythmic head-bob & paw bounce to the vinyl turntable lo-fi beat!
+      const b = this.phase * 10.1;
+      targetBodyY = Math.abs(Math.sin(b)) * 0.042;
+      targetBodyRoll = Math.sin(b * 0.5) * 0.14;
+      targetBodyPitch = -0.2 + Math.sin(b) * 0.07;
+      targetHeadPitch = 0.12 + Math.sin(b) * 0.14;
+      targetHeadYaw = Math.sin(b * 0.5) * 0.2;
+      this.paws[0].position.set(-0.1, 0.14 + Math.max(0, Math.sin(b)) * 0.04, 0.22);
+      this.paws[1].position.set(0.1, 0.14 + Math.max(0, -Math.sin(b)) * 0.04, 0.22);
+      this.paws[2].position.set(-0.14, 0.05, -0.15);
+      this.paws[3].position.set(0.14, 0.05, -0.15);
     } else if (pose === 'groom' || this.groomTimer > 0) {
       // Dramatic face-wash grooming: sit upright on haunches and sweep both tiny paws over cheeks & ears
       const g = this.phase * 17;

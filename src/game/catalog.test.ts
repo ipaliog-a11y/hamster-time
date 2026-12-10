@@ -234,5 +234,14 @@ describe('Phase 2 enrichment props', () => {
   });
 });
 
+describe('Phase 3 living decor roles', () => {
+  it('assigns interactive music and perch roles to vinyl console, loft, and sofa', () => {
+    expect(CATALOG_BY_ID['record_console']?.interactiveRole).toBe('music');
+    expect(CATALOG_BY_ID['wooden_loft']?.interactiveRole).toBe('perch');
+    expect(CATALOG_BY_ID['cozy_sofa']?.interactiveRole).toBe('perch');
+  });
+});
+
+
 
 

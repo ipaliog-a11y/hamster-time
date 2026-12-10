@@ -87,6 +87,8 @@ export interface CatalogItem {
     | 'ball'
     | 'seesaw'
     | 'tunnel'
+    | 'music'
+    | 'perch'
     | 'lamp'
     | 'decor';
   // Customizable texture/finish options for furniture & carpets

@@ -99,6 +99,7 @@ export interface RoomEngineCallbacks {
   onSandBathOverlay?: (overlay: SandBathOverlayState) => void;
   onSandBathCompleted?: () => void;
   onDigBoxTreasure?: (coins: number) => void;
+  onVinylToggled?: (playing: boolean) => void;
   onWheelOverspeedPhase?: (phase: WheelOverspeedPhase) => void;
   onWheelThrowComplete?: () => void;
   onFoodStoredInHouse?: (treatId: string) => void;
@@ -273,6 +274,10 @@ export class HamsterRoomEngine {
   private sandSiftSoundTimer = 0;
   private lastSandBathOverlayEmit = 0;
   private enrichmentSoundTimer = 0;
+  private vinylPlaying = false;
+  private vinylParticleTimer = 0;
+  private perchPoseMode: 'meerkat' | 'pancake' = 'meerkat';
+  private bedStashAlerted = false;
   private longPressTarget: {
     instanceId: string;
     role: 'water' | 'food' | 'lamp' | 'bed' | 'sand_bath';
@@ -334,6 +339,10 @@ export class HamsterRoomEngine {
     | 'digging'
     | 'to_chew'
     | 'chewing'
+    | 'unloading_stash'
+    | 'grooving'
+    | 'to_perch'
+    | 'perching'
     | 'wheel_game'
     | 'forage_game'
     | 'hug'
@@ -2404,6 +2413,7 @@ export class HamsterRoomEngine {
         } else if (activeLongPress.role === 'food') {
           this.callbacks.onFoodBowlLevelChanged?.(Math.round(this.foodBowlLevel), false);
         } else if (activeLongPress.role === 'bed') {
+          this.bedStashAlerted = false;
           this.callbacks.onBedDirtinessChanged?.(Math.round(this.bedDirtiness), false);
         } else if (activeLongPress.role === 'sand_bath') {
           this.callbacks.onSandBathDirtinessChanged?.(Math.round(this.sandBathDirtiness), false);
@@ -2522,6 +2532,41 @@ export class HamsterRoomEngine {
         this.commandToggleSleep();
       } else if (role === 'sand_bath') {
         this.commandUseSandBath(instId);
+      } else if (role === 'music') {
+        cozyAudio.playWoodTap(1.4);
+        const nowPlaying = cozyAudio.toggleVinylMusic();
+        this.vinylPlaying = nowPlaying;
+        this.callbacks.onVinylToggled?.(nowPlaying);
+        const p = obj.build.group.position;
+        this.spawnParticles(p.x - 0.25, 0.92, p.z, 'sparkle', nowPlaying ? 5 : 2);
+        if (
+          nowPlaying &&
+          (this.aiState === 'idle' ||
+            this.aiState === 'wander' ||
+            this.aiState === 'grooming' ||
+            this.aiState === 'pancake_lounge')
+        ) {
+          this.hamster.resetRelaxation();
+          this.hamster.triggerHappyHop(0.85);
+          this.aiState = 'grooving';
+          this.aiTimer = 5.5;
+        }
+      } else if (role === 'perch') {
+        if (
+          this.aiState !== 'wheel_game' &&
+          this.aiState !== 'forage_game' &&
+          this.aiState !== 'hug' &&
+          this.aiState !== 'sleeping'
+        ) {
+          if (this.aiState === 'auto_wheel') this.hamsterPos.y = 0;
+          this.activeToyInstanceId = instId;
+          const p = obj.build.group.position;
+          this.aiTarget.set(p.x, 0, p.z);
+          this.perchPoseMode = Math.random() < 0.55 ? 'meerkat' : 'pancake';
+          this.aiState = 'to_perch';
+          this.aiTimer = 5.0;
+          cozyAudio.playHappyChirp(1);
+        }
       } else if (role === 'lamp') {
         cozyAudio.playWoodTap(1.55);
         const nextOn = !obj.data.lampOn;
@@ -3040,6 +3085,21 @@ export class HamsterRoomEngine {
         entry.build.wheelDrum.rotation.z -= this.wheelAngularVel * dt;
       }
 
+      if (entry.build.turntablePlatter) {
+        if (this.vinylPlaying && !cozyAudio.isVinylPlaying()) {
+          this.vinylPlaying = false;
+        }
+        if (this.vinylPlaying) {
+          entry.build.turntablePlatter.rotation.y -= dt * 3.4;
+          this.vinylParticleTimer -= dt;
+          if (this.vinylParticleTimer <= 0) {
+            this.vinylParticleTimer = 0.85;
+            const p = entry.build.group.position;
+            this.spawnParticles(p.x - 0.15, 0.94, p.z, 'sparkle', 1);
+          }
+        }
+      }
+
       if (entry.tunnelWiggle > 0.005) {
         entry.tunnelWiggle = Math.max(0, entry.tunnelWiggle - dt * 2.6);
         entry.build.group.rotation.z =
@@ -3245,6 +3305,26 @@ export class HamsterRoomEngine {
       this.aiTarget.set(p.x, 0, p.z + 0.42);
       this.clampToRoom(this.aiTarget);
       this.aiState = 'to_chew';
+      this.aiTimer = 5.0;
+      return;
+    }
+
+    // Groove to the vinyl turntable when lo-fi music is playing!
+    if (this.vinylPlaying && Math.random() < 0.24) {
+      this.aiState = 'grooving';
+      this.aiTimer = 4.2 + Math.random() * 2.0;
+      this.hamster.triggerHappyHop(0.75);
+      return;
+    }
+
+    // Autonomous perch on Lookout Play Loft or Lounge Sofa!
+    const perch = this.findPlacedByRole('perch');
+    if (perch && Math.random() < 0.11) {
+      this.activeToyInstanceId = perch.data.instanceId;
+      const p = perch.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z);
+      this.perchPoseMode = Math.random() < 0.55 ? 'meerkat' : 'pancake';
+      this.aiState = 'to_perch';
       this.aiTimer = 5.0;
       return;
     }
@@ -3809,6 +3889,22 @@ export class HamsterRoomEngine {
       moveSpeed = 1.4;
       this.hamsterPose = 'walk';
       if (reached) {
+        this.aiState = 'unloading_stash';
+        this.aiTimer = 1.1;
+        this.groomSoundTimer = 0.15;
+        this.hamster.triggerCheekPuff(0.45);
+      }
+    } else if (this.aiState === 'unloading_stash') {
+      // Paw-pushing cheek unload animation into the hideout stash
+      this.hamsterPose = 'groom';
+      this.aiTimer -= dt;
+      this.groomSoundTimer -= dt;
+      if (this.groomSoundTimer <= 0) {
+        this.groomSoundTimer = 0.35;
+        cozyAudio.playGroomRustle();
+        this.hamster.triggerCheekPuff(Math.max(0, this.aiTimer * 0.6));
+      }
+      if (this.aiTimer <= 0) {
         const storedId = this.carryingStashTreatId ?? 'sunflower_seed';
         this.carryingStashTreatId = null;
         this.hamster.triggerCheekPuff(0);
@@ -4134,16 +4230,24 @@ export class HamsterRoomEngine {
         const tp = tunnel.build.group.position;
         const rotY = tunnel.build.group.rotation.y;
         const isBridge = tunnel.data.itemId === 'climbing_bridge';
-        const pass = Math.sin(this.clock.elapsedTime * 3.4) * 0.55;
-        const archY = isBridge ? Math.max(0, Math.cos(pass * 2.2) * 0.28) : 0.02;
-        this.hamsterPos.set(
-          tp.x + Math.cos(rotY) * pass,
-          archY,
-          tp.z - Math.sin(rotY) * pass
-        );
-        this.hamsterYaw = rotY + (Math.cos(this.clock.elapsedTime * 3.4) >= 0 ? Math.PI / 2 : -Math.PI / 2);
-        this.hamsterPose = 'walk';
-        moveSpeed = 1.45;
+        const isCorkPeeking =
+          tunnel.data.itemId === 'cork_tunnel' && this.aiTimer > 1.05 && this.aiTimer < 2.05;
+        if (isCorkPeeking) {
+          this.hamsterPos.set(tp.x, 0.24, tp.z);
+          this.hamsterPose = 'meerkat';
+          moveSpeed = 0;
+        } else {
+          const pass = Math.sin(this.clock.elapsedTime * 3.4) * 0.55;
+          const archY = isBridge ? Math.max(0, Math.cos(pass * 2.2) * 0.28) : 0.02;
+          this.hamsterPos.set(
+            tp.x + Math.cos(rotY) * pass,
+            archY,
+            tp.z - Math.sin(rotY) * pass
+          );
+          this.hamsterYaw = rotY + (Math.cos(this.clock.elapsedTime * 3.4) >= 0 ? Math.PI / 2 : -Math.PI / 2);
+          this.hamsterPose = 'walk';
+          moveSpeed = 1.45;
+        }
       }
     } else if (this.aiState === 'to_sand_bath') {
       const bath =
@@ -4324,6 +4428,66 @@ export class HamsterRoomEngine {
           const cp = chew.build.group.position;
           this.spawnParticles(cp.x, 0.42, cp.z, 'crumb', 2);
         }
+      }
+    } else if (this.aiState === 'grooving') {
+      this.hamsterPose = 'groove';
+      this.aiTimer -= dt;
+      if (!this.vinylPlaying || this.aiTimer <= 0) {
+        this.aiState = 'idle';
+        this.aiTimer = 1.6;
+      }
+    } else if (this.aiState === 'to_perch') {
+      const perch =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('perch');
+      this.aiTimer -= dt;
+      if (!perch || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const pp = perch.build.group.position;
+        this.aiTarget.set(pp.x, 0, pp.z);
+        const reached = this.steerTowardTarget(dt, 1.55, perch.data.instanceId);
+        moveSpeed = 1.25;
+        this.hamsterPose = 'walk';
+        if (reached || Math.hypot(this.hamsterPos.x - pp.x, this.hamsterPos.z - pp.z) < 0.62) {
+          this.activeToyInstanceId = perch.data.instanceId;
+          const perchY = perch.data.itemId === 'wooden_loft' ? 0.62 : 0.36;
+          this.hamsterPos.set(pp.x, perchY, pp.z);
+          this.hamsterYaw = perch.build.group.rotation.y;
+          this.hamster.triggerHappyHop(0.7);
+          this.aiState = 'perching';
+          this.aiTimer = 4.2 + Math.random() * 2.0;
+          cozyAudio.playHappyChirp(2);
+          this.spawnParticles(pp.x, perchY + 0.35, pp.z, 'sparkle', 3);
+        }
+      }
+    } else if (this.aiState === 'perching') {
+      const perch =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('perch');
+      this.aiTimer -= dt;
+      if (!perch || this.aiTimer <= 0) {
+        if (perch) {
+          const pp = perch.build.group.position;
+          this.hamsterPos.set(
+            THREE.MathUtils.clamp(pp.x, -2.35, 2.35),
+            0,
+            THREE.MathUtils.clamp(pp.z + 0.68, -2.35, 2.35)
+          );
+        }
+        this.hamsterPos.y = 0;
+        this.hamster.resetRelaxation();
+        this.hamster.triggerHappyHop(0.65);
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const pp = perch.build.group.position;
+        const perchY = perch.data.itemId === 'wooden_loft' ? 0.62 : 0.36;
+        this.hamsterPos.set(pp.x, perchY, pp.z);
+        this.hamsterPose = this.perchPoseMode;
       }
     } else if (this.aiState === 'grooming') {
       this.hamsterPose = 'groom';
@@ -4531,6 +4695,13 @@ export class HamsterRoomEngine {
         this.callbacks.onFoodBowlLevelChanged?.(Math.round(this.foodBowlLevel), true);
       }
     } else if (lp.role === 'bed' && heldMs >= 260) {
+      if (!lp.fired && this.storedHouseFood.length > 0 && !this.bedStashAlerted) {
+        const bed = this.findPlacedByRole('bed');
+        if (bed) {
+          this.bedStashAlerted = true;
+          this.triggerMeerkatAlert(bed.build.group.position, 2.1);
+        }
+      }
       lp.fired = true;
       if (this.bedDirtiness > 0) {
         const prevBucket = Math.floor(this.bedDirtiness / 12);
@@ -4826,6 +4997,7 @@ export class HamsterRoomEngine {
 
   public dispose(): void {
     this.disposed = true;
+    cozyAudio.stopVinylMusic();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 

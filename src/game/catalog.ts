@@ -273,7 +273,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     secondaryHex: '#B68A5D',
     gridWidth: 2,
     gridDepth: 1,
-    interactiveRole: 'decor',
+    interactiveRole: 'perch',
     textureVariants: FABRIC_SOFA_VARIANTS,
   },
   {
@@ -294,12 +294,12 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     name: 'Vinyl Hi-Fi Credenza',
     category: 'furniture',
     price: 110,
-    description: 'Mid-century audio cabinet with brass turntable and stacked vinyl sleeves.',
+    description: 'Mid-century audio cabinet with brass turntable. Tap to play cozy lo-fi vinyl!',
     accentHex: '#7D5436',
     secondaryHex: '#D4A84E',
     gridWidth: 2,
     gridDepth: 1,
-    interactiveRole: 'decor',
+    interactiveRole: 'music',
     textureVariants: WOOD_VARIANTS,
   },
   {
@@ -312,7 +312,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     secondaryHex: '#849E88',
     gridWidth: 1,
     gridDepth: 1,
-    interactiveRole: 'decor',
+    interactiveRole: 'perch',
     textureVariants: HIDEOUT_VARIANTS,
   },
   {

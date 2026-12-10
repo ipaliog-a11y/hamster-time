@@ -432,7 +432,13 @@ export default function App() {
             Math.round(prev.bedDirtiness) === dirtiness ? prev : { ...prev, bedDirtiness: dirtiness }
           );
           if (!cleaning && dirtiness <= 0) {
-            showToast(`${saveRef.current.name}'s bed is sparkling clean!`, 'sage');
+            const hasStash = saveRef.current.storedHouseFood.length > 0;
+            showToast(
+              hasStash
+                ? `Bed cleaned — ${saveRef.current.name}'s secret snack stash is safe!`
+                : `${saveRef.current.name}'s bed is sparkling clean!`,
+              'sage'
+            );
           }
         },
         onBedOverlay: (overlay) => {
@@ -465,6 +471,14 @@ export default function App() {
           if (saveRef.current.autoCare) return;
           setSave((prev) => ({ ...prev, coins: prev.coins + coins }));
           showToast(`${saveRef.current.name} unearthed +${coins} Sunflower Coins in the dig box!`, 'amber');
+        },
+        onVinylToggled: (playing) => {
+          showToast(
+            playing
+              ? `Vinyl Hi-Fi spinning! ${saveRef.current.name} loves the lo-fi groove.`
+              : 'Vinyl Hi-Fi paused.',
+            'amber'
+          );
         },
         onWheelOverspeedPhase: (phase) => {
           const prev = wheelGameRef.current;

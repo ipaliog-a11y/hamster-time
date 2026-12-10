@@ -18,6 +18,7 @@ export interface FurnitureBuildResult {
   foodFillGroup?: THREE.Group;
   sandClumpsGroup?: THREE.Group;
   chewSpraysGroup?: THREE.Group;
+  turntablePlatter?: THREE.Object3D;
 }
 
 function addContactShadow(
@@ -539,20 +540,33 @@ export function buildFurnitureModel(
       ttPlinth.position.set(-0.24, 0.715, 0);
       group.add(ttPlinth);
 
-      // Matte black vinyl platter & warm orange center label
+      // Matte black vinyl platter & warm orange center label (grouped for spinning)
+      const platter = new THREE.Group();
+      platter.position.set(-0.3, 0.76, 0);
+
       const vinyl = new THREE.Mesh(
         new THREE.CylinderGeometry(0.18, 0.18, 0.018, 24),
         new THREE.MeshPhysicalMaterial({ color: '#1E1D1C', roughness: 0.25, clearcoat: 0.85 })
       );
-      vinyl.position.set(-0.3, 0.76, 0);
-      group.add(vinyl);
+      platter.add(vinyl);
 
       const label = new THREE.Mesh(
         new THREE.CylinderGeometry(0.06, 0.06, 0.022, 16),
         new THREE.MeshStandardMaterial({ color: '#D97B48', roughness: 0.55 })
       );
-      label.position.set(-0.3, 0.762, 0);
-      group.add(label);
+      label.position.y = 0.002;
+      platter.add(label);
+
+      // Subtle glossy highlight mark on the vinyl so rotation is clearly visible
+      const grooveMark = new THREE.Mesh(
+        new THREE.BoxGeometry(0.08, 0.004, 0.014),
+        new THREE.MeshStandardMaterial({ color: '#4B4742', roughness: 0.35 })
+      );
+      grooveMark.position.set(0.1, 0.01, 0);
+      platter.add(grooveMark);
+
+      group.add(platter);
+      result.turntablePlatter = platter;
 
       // Brass tonearm
       const tonearm = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.24, 8), brassMat);
