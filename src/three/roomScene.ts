@@ -8,16 +8,21 @@ import {
   getItemFootprint,
   getOccupiedCells,
   gridToWorldCenter,
+  lampIntensityFromStep,
 } from '../game/catalog';
 import { cozyAudio } from '../game/audio';
 import {
   CameraMode,
+  DayDurationMinutes,
   HamsterBreedId,
   HamsterStats,
+  IgnoredFloorFood,
   InteractionMode,
   LightingSettings,
   PlacedItem,
+  StoredHouseFood,
   TimeMode,
+  WaterTankOverlayState,
 } from '../game/types';
 import {
   FurnitureBuildResult,
@@ -40,7 +45,18 @@ export interface RoomEngineCallbacks {
   onSleepChanged: (sleeping: boolean) => void;
   onAutonomousWheelComplete: () => void;
   onClickedWheel: () => void;
-  onClickedLamp: () => void;
+  onClickedLamp?: () => void;
+  onLampUpdated?: (
+    instanceId: string,
+    lampOn: boolean,
+    intensityStep: 0 | 1 | 2,
+    isIntensityChange: boolean
+  ) => void;
+  onWaterTankLevelChanged?: (level: number, filling: boolean) => void;
+  onWaterTankOverlay?: (overlay: WaterTankOverlayState) => void;
+  onFoodStoredInHouse?: (treatId: string) => void;
+  onFoodIgnoredOnFloor?: (treatId: string, x: number, z: number) => void;
+  onAteHouseStash?: () => void;
   onForageCollected?: (points: number, isGolden: boolean, carrying: number, maxCarry: number) => void;
   onForageBanked?: (bankedPoints: number, count: number) => void;
   onGridPlaceCommit: (
@@ -77,6 +93,8 @@ interface ActiveTreat {
   rotSpeed: THREE.Vector3;
   settled: boolean;
   beingEaten: boolean;
+  forStorage?: boolean;
+  ignored?: boolean;
 }
 
 interface Particle {
@@ -96,6 +114,7 @@ interface PlacedSceneObject {
   seesawVel: number;
   ballPos: THREE.Vector3;
   ballVel: THREE.Vector3;
+  lampGlow: number;
 }
 
 // Module-scope scratch math objects (zero GC allocations inside render loop)
@@ -167,15 +186,33 @@ export class HamsterRoomEngine {
   private hugKeyLight!: THREE.PointLight;
   private timeMode: TimeMode = 'auto';
   private lightingSettings: LightingSettings = {
-    lampMode: 'auto',
+    lampMode: 'off',
     lampBrightness: 0.85,
     ceilingLightOn: false,
   };
+  private dayDurationMinutes: DayDurationMinutes = 5;
   private cyclePhase = 0.24; // 0..1
-  private lampCurrentGlow = 0.08;
   private ceilingCurrentGlow = 0;
   private lastDayLabel = '';
   private lastNightFlag = false;
+
+  // Water tank capacity, long-press refill & projected overlay state
+  private waterTankLevel = 100;
+  private waterFillSoundTimer = 0;
+  private lastWaterOverlayEmit = 0;
+  private longPressTarget: {
+    instanceId: string;
+    role: 'water' | 'lamp';
+    startedAt: number;
+    fired: boolean;
+  } | null = null;
+
+  // Stored house food (max 4) & ignored floor food (expires after 2 days)
+  private storedHouseFood: StoredHouseFood[] = [];
+  private ignoredFloorFood: IgnoredFloorFood[] = [];
+  private houseStashGroup = new THREE.Group();
+  private ignoredFoodGroup = new THREE.Group();
+  private carryingStashTreatId: string | null = null;
 
   // Live stats snapshot for autonomous AI decisions
   private latestStats: HamsterStats = {
@@ -197,6 +234,9 @@ export class HamsterRoomEngine {
     | 'wander'
     | 'to_treat'
     | 'eating'
+    | 'to_stash_treat'
+    | 'carry_to_house'
+    | 'to_house_snack'
     | 'to_bowl'
     | 'eating_bowl'
     | 'to_water'
@@ -312,6 +352,8 @@ export class HamsterRoomEngine {
 
     this.scene.add(this.furnitureGroup);
     this.scene.add(this.forageGroup);
+    this.scene.add(this.houseStashGroup);
+    this.scene.add(this.ignoredFoodGroup);
     this.syncPlacedItems(initialPlaced);
 
     this.bindEvents();
@@ -428,9 +470,16 @@ export class HamsterRoomEngine {
     this.rimLight.position.set(5.5, 4.5, 6.0);
     this.scene.add(this.rimLight);
 
-    // 5. Controllable Warm Room Ceiling Light (toggled via Room Light Control)
-    this.ceilingLight = new THREE.PointLight('#FFE2B8', 0, 12.5, 1.35);
-    this.ceilingLight.position.set(0.15, 3.2, 0.15);
+    // 5. Controllable Warm Room Ceiling Light (casts soft real object shadows on hardware GPU)
+    this.ceilingLight = new THREE.PointLight('#FFE2B8', 0, 13.5, 1.3);
+    this.ceilingLight.position.set(0.15, 3.25, 0.15);
+    if (!this.isSoftwareGl) {
+      this.ceilingLight.castShadow = true;
+      this.ceilingLight.shadow.mapSize.width = 1024;
+      this.ceilingLight.shadow.mapSize.height = 1024;
+      this.ceilingLight.shadow.bias = -0.0012;
+      this.ceilingLight.shadow.radius = 2.5;
+    }
     this.scene.add(this.ceilingLight);
 
     // 6. Dedicated soft studio light that gently fades in during Close-Up Hug Mode
@@ -963,6 +1012,16 @@ export class HamsterRoomEngine {
         build.group.add(hitBox);
 
         this.furnitureGroup.add(build.group);
+        if (build.lampSpot && !this.isSoftwareGl) {
+          build.lampSpot.castShadow = true;
+          build.lampSpot.shadow.mapSize.width = 512;
+          build.lampSpot.shadow.mapSize.height = 512;
+          build.lampSpot.shadow.bias = -0.0008;
+        }
+        if (build.waterFillMesh) {
+          build.waterFillMesh.scale.y = Math.max(0.001, this.waterTankLevel / 100);
+          build.waterFillMesh.visible = this.waterTankLevel > 1;
+        }
         this.placedMap.set(item.instanceId, {
           data: item,
           build,
@@ -971,8 +1030,77 @@ export class HamsterRoomEngine {
           seesawVel: 0,
           ballPos: new THREE.Vector3(center.x, 0, center.z),
           ballVel: new THREE.Vector3(),
+          lampGlow: item.lampOn ? lampIntensityFromStep(item.lampIntensityStep) : 0,
         });
       }
+    }
+    this.rebuildHouseStashVisuals();
+  }
+
+  public setDayDurationMinutes(minutes: DayDurationMinutes): void {
+    this.dayDurationMinutes = minutes;
+  }
+
+  public setWaterTankLevel(level: number): void {
+    this.waterTankLevel = THREE.MathUtils.clamp(level, 0, 100);
+    this.syncWaterTankMesh();
+  }
+
+  public syncFoodState(stored: StoredHouseFood[], ignored: IgnoredFloorFood[]): void {
+    this.storedHouseFood = stored;
+    this.ignoredFloorFood = ignored;
+    this.rebuildHouseStashVisuals();
+    this.rebuildIgnoredFoodVisuals();
+  }
+
+  private syncWaterTankMesh(): void {
+    const water = this.findPlacedByRole('water');
+    if (water?.build.waterFillMesh) {
+      const frac = THREE.MathUtils.clamp(this.waterTankLevel / 100, 0, 1);
+      water.build.waterFillMesh.scale.y = Math.max(0.001, frac);
+      water.build.waterFillMesh.visible = frac > 0.01;
+    }
+  }
+
+  private clearGroupChildren(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      this.disposeObject3D(child);
+    }
+  }
+
+  private rebuildHouseStashVisuals(): void {
+    this.clearGroupChildren(this.houseStashGroup);
+    const bed = this.findPlacedByRole('bed');
+    if (!bed || this.storedHouseFood.length === 0) return;
+    const bp = bed.build.group.position;
+    const offsets: Array<[number, number]> = [
+      [-0.22, 0.34],
+      [0.22, 0.34],
+      [-0.14, 0.44],
+      [0.14, 0.44],
+    ];
+    this.storedHouseFood.slice(0, 4).forEach((entry, idx) => {
+      const mesh = buildTreatMesh(entry.treatId);
+      mesh.scale.setScalar(0.88);
+      const [ox, oz] = offsets[idx % offsets.length];
+      mesh.position.set(
+        THREE.MathUtils.clamp(bp.x + ox, -2.5, 2.5),
+        0.055,
+        THREE.MathUtils.clamp(bp.z + oz, -2.5, 2.5)
+      );
+      this.houseStashGroup.add(mesh);
+    });
+  }
+
+  private rebuildIgnoredFoodVisuals(): void {
+    this.clearGroupChildren(this.ignoredFoodGroup);
+    for (const item of this.ignoredFloorFood) {
+      const mesh = buildTreatMesh(item.treatId);
+      mesh.position.set(item.x, 0.06, item.z);
+      mesh.rotation.y = (item.x * 7 + item.z * 5) % (Math.PI * 2);
+      this.ignoredFoodGroup.add(mesh);
     }
   }
 
@@ -985,6 +1113,12 @@ export class HamsterRoomEngine {
     const startPos = new THREE.Vector3(targetX + 1.4, 2.5, targetZ + 1.4);
     mesh.position.copy(startPos);
     this.scene.add(mesh);
+
+    const isFull = this.latestStats.hunger >= 99.5;
+    const hasHouse = Boolean(this.findPlacedByRole('bed'));
+    const pendingStashCount = this.activeTreats.filter((t) => t.forStorage).length + (this.carryingStashTreatId ? 1 : 0);
+    const shouldStore = isFull && hasHouse && this.storedHouseFood.length + pendingStashCount < 4;
+    const shouldIgnore = isFull && !shouldStore;
 
     const treat: ActiveTreat = {
       id: this.nextTreatSeq++,
@@ -1003,23 +1137,32 @@ export class HamsterRoomEngine {
       ),
       settled: false,
       beingEaten: false,
+      forStorage: shouldStore,
+      ignored: shouldIgnore,
     };
     this.activeTreats.push(treat);
     cozyAudio.playTossPop();
 
+    if (shouldIgnore) {
+      // Hamster is full and house stash is at max 4 — ignores extra food on floor
+      return;
+    }
+
     if (this.aiState === 'sleeping') {
       this.callbacks.onSleepChanged(false);
     }
-    if (this.aiState !== 'wheel_game') {
+    if (this.aiState !== 'wheel_game' && this.aiState !== 'forage_game') {
       this.activeTreatTarget = treat;
-      this.aiState = 'to_treat';
+      this.aiState = shouldStore ? 'to_stash_treat' : 'to_treat';
     }
   }
 
   public commandDrink(): boolean {
-    if (this.aiState === 'wheel_game' || this.aiState === 'hug') return false;
+    if (this.aiState === 'wheel_game' || this.aiState === 'forage_game' || this.aiState === 'hug') {
+      return false;
+    }
     const water = this.findPlacedByRole('water');
-    if (!water) return false;
+    if (!water || this.waterTankLevel <= 0.5) return false;
     if (this.aiState === 'sleeping') {
       this.callbacks.onSleepChanged(false);
     }
@@ -1529,6 +1672,23 @@ export class HamsterRoomEngine {
         this.performPetStroke(0, 0, 1.1, hamHits[0].point);
         return;
       }
+
+      // Check for press on water tank (long-press to fill) or lamp (long-press to cycle intensity)
+      const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
+      const itemHits = this.raycaster.intersectObjects(hitBoxes, false);
+      if (itemHits.length > 0) {
+        const role = itemHits[0].object.userData.interactiveRole as string;
+        const instId = itemHits[0].object.userData.instanceId as string;
+        if (role === 'water' || role === 'lamp') {
+          this.longPressTarget = {
+            instanceId: instId,
+            role,
+            startedAt: performance.now(),
+            fired: false,
+          };
+          this.controls.enabled = false;
+        }
+      }
     }
 
     if (this.interactionMode === 'decorate' && this.placingItemId) {
@@ -1646,6 +1806,18 @@ export class HamsterRoomEngine {
     if (!this.isPointerDown) return;
     this.isPointerDown = false;
 
+    const activeLongPress = this.longPressTarget;
+    this.longPressTarget = null;
+    if (activeLongPress) {
+      this.controls.enabled = true;
+      if (activeLongPress.fired) {
+        if (activeLongPress.role === 'water') {
+          this.callbacks.onWaterTankLevelChanged?.(Math.round(this.waterTankLevel), false);
+        }
+        return;
+      }
+    }
+
     if (this.isHugFurDrag) {
       this.isHugFurDrag = false;
       this.hasHugPrevHit = false;
@@ -1698,7 +1870,11 @@ export class HamsterRoomEngine {
         this.commandToggleSleep();
       } else if (role === 'lamp') {
         cozyAudio.playWoodTap(1.55);
-        this.callbacks.onClickedLamp();
+        const nextOn = !obj.data.lampOn;
+        const step = obj.data.lampIntensityStep ?? 2;
+        obj.data = { ...obj.data, lampOn: nextOn, lampIntensityStep: step };
+        this.callbacks.onLampUpdated?.(instId, nextOn, step, false);
+        this.callbacks.onClickedLamp?.();
       } else if (role === 'ball') {
         const angle = Math.random() * Math.PI * 2;
         obj.ballVel.set(Math.cos(angle) * 2.6, 0, Math.sin(angle) * 2.6);
@@ -1848,8 +2024,8 @@ export class HamsterRoomEngine {
    */
   private updateDayNightCycle(dt: number): void {
     if (this.timeMode === 'auto') {
-      // Smooth full day-to-night cycle every ~110 seconds so sky changes are vividly experienced
-      this.cyclePhase = (this.cyclePhase + dt / 110) % 1;
+      const cycleSeconds = Math.max(60, this.dayDurationMinutes * 60);
+      this.cyclePhase = (this.cyclePhase + dt / cycleSeconds) % 1;
     } else if (this.timeMode === 'morning') {
       this.cyclePhase = THREE.MathUtils.damp(this.cyclePhase, 0.2, 3.8, dt);
     } else if (this.timeMode === 'dusk') {
@@ -1883,20 +2059,59 @@ export class HamsterRoomEngine {
       this.callbacks.onTimeOfDayLabel(label, isNight);
     }
 
-    // 1. Dynamic scene environment IBL intensity: genuinely darkens interior at night!
+    // 7 (computed first so active lamps & ceiling light gently lift interior bounce at night)
+    const { ceilingLightOn } = this.lightingSettings;
+    const t = this.clock.elapsedTime;
+    let activeLampEnergy = 0;
+    for (const entry of this.placedMap.values()) {
+      if (!entry.build.lampLight && !entry.build.lampSpot) continue;
+      const isLantern = entry.build.lampKind === 'lantern';
+      const targetPower = entry.data.lampOn
+        ? lampIntensityFromStep(entry.data.lampIntensityStep)
+        : 0;
+      entry.lampGlow = THREE.MathUtils.damp(entry.lampGlow, targetPower, 6.5, dt);
+      activeLampEnergy += entry.lampGlow;
+
+      const shimmer =
+        entry.lampGlow > 0.02
+          ? isLantern
+            ? 1 + Math.sin(t * 7.2) * 0.055 + Math.sin(t * 13.7) * 0.03
+            : 1 + Math.sin(t * 4.1) * 0.014
+          : 0;
+      const g = entry.lampGlow * shimmer;
+
+      if (entry.build.lampLight) {
+        entry.build.lampLight.intensity = g * (isLantern ? 5.2 : 6.2);
+      }
+      if (entry.build.lampSpot) {
+        entry.build.lampSpot.intensity = g * 10.5;
+      }
+      if (entry.build.lampShadeMat) {
+        entry.build.lampShadeMat.emissiveIntensity = g * (isLantern ? 1.45 : 1.25);
+      }
+      if (entry.build.lampBulbMat) {
+        entry.build.lampBulbMat.emissiveIntensity = g * 2.6;
+      }
+      if (entry.build.lampHaloMat) {
+        entry.build.lampHaloMat.opacity = g * 0.16;
+      }
+    }
+
+    // 1. Dynamic scene environment IBL intensity: genuinely very dark at night unless a light is on!
     const targetEnvIntensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(1.05, 0.52, duskMix),
-      0.13,
+      THREE.MathUtils.lerp(1.02, 0.48, duskMix),
+      0.025,
       nightMix
     );
-    this.scene.environmentIntensity =
-      targetEnvIntensity + (this.lightingSettings.ceilingLightOn ? 0.14 : 0);
+    const interiorLightBoost =
+      (ceilingLightOn ? 0.22 : 0) + Math.min(0.24, activeLampEnergy * 0.16);
+    this.scene.environmentIntensity = targetEnvIntensity + interiorLightBoost;
 
     // 2. Sky Backdrop & Horizon Fog
     _colA
       .set('#E6E2D9')
       .lerp(_colB.set('#CE9D7F'), duskMix)
-      .lerp(_colB.set('#141B2D'), nightMix);
+      .lerp(_colB.set('#0B101D'), nightMix);
     (this.scene.background as THREE.Color).copy(_colA);
     if (this.scene.fog) (this.scene.fog as THREE.FogExp2).color.copy(_colA);
 
@@ -1911,23 +2126,23 @@ export class HamsterRoomEngine {
     _colA
       .set('#FFF6E5')
       .lerp(_colB.set('#FF8B42'), duskMix)
-      .lerp(_colB.set('#5C7EB8'), nightMix);
+      .lerp(_colB.set('#446296'), nightMix);
     this.sunLight.color.copy(_colA);
     this.sunLight.intensity = THREE.MathUtils.lerp(
       THREE.MathUtils.lerp(2.7, 2.25, duskMix),
-      0.42,
+      0.12,
       nightMix
     );
 
-    // 4. Strong Sky-Colored Window Bounce SpotLight flooding the interior walls & oak floor!
+    // 4. Sky-Colored Window Bounce SpotLight
     _colA
       .set('#DCEEFF')
       .lerp(_colB.set('#FF9C54'), duskMix)
-      .lerp(_colB.set('#3E5FA0'), nightMix);
+      .lerp(_colB.set('#263B66'), nightMix);
     this.windowBounceLight.color.copy(_colA);
     this.windowBounceLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(4.4, 5.2, duskMix),
-      1.65,
+      THREE.MathUtils.lerp(4.4, 5.0, duskMix),
+      0.34,
       nightMix
     );
     this.windowBounceLight.target.position.set(
@@ -1936,92 +2151,48 @@ export class HamsterRoomEngine {
       THREE.MathUtils.lerp(-0.4, 0.9, duskMix)
     );
 
-    // 5. Sky/Ground Hemisphere Fill (shifts dramatically from sunlit sky to deep indigo night)
+    // 5. Sky/Ground Hemisphere Fill (shifts dramatically to very dark night)
     _colA
       .set('#CBE4FF')
       .lerp(_colB.set('#E89A6D'), duskMix)
-      .lerp(_colB.set('#1F2E52'), nightMix);
+      .lerp(_colB.set('#111A30'), nightMix);
     this.hemiLight.color.copy(_colA);
     _colA
       .set('#B8906A')
       .lerp(_colB.set('#7A4D38'), duskMix)
-      .lerp(_colB.set('#181B28'), nightMix);
+      .lerp(_colB.set('#0B0D14'), nightMix);
     this.hemiLight.groundColor.copy(_colA);
     this.hemiLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(0.92, 0.58, duskMix),
-      0.24,
+      THREE.MathUtils.lerp(0.9, 0.56, duskMix),
+      0.07,
       nightMix
     );
 
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.32, 0.08, nightMix);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.32, 0.02, nightMix);
 
     // 6. Exterior Window Sky Dome, Crescent Moon & Sweeping Sunbeam Shaft
     _colA
       .set('#8CC8F2')
       .lerp(_colB.set('#EA7E4B'), duskMix)
-      .lerp(_colB.set('#111A33'), nightMix);
+      .lerp(_colB.set('#0D1429'), nightMix);
     this.windowSkyMat.color.copy(_colA);
     this.windowStarGroup.visible = nightMix > 0.28;
 
-    // Sunbeam shifts slant angle with sun height and switches to subtle silver moonbeam at night
     const beamOp =
       nightMix > 0.5
-        ? 0.065 * nightMix
+        ? 0.045 * nightMix
         : THREE.MathUtils.lerp(0.15, 0.24, duskMix) * (1 - nightMix * 0.7);
     this.sunbeamMat.opacity = beamOp;
     _colA
       .set('#FFF5D4')
       .lerp(_colB.set('#FFAD5E'), duskMix)
-      .lerp(_colB.set('#7FA2DF'), nightMix);
+      .lerp(_colB.set('#6E91CF'), nightMix);
     this.sunbeamMat.color.copy(_colA);
     this.sunbeamMesh.rotation.z = THREE.MathUtils.lerp(-0.62, -0.82, duskMix);
     this.sunbeamMesh.position.x = THREE.MathUtils.lerp(-1.72, -1.45, duskMix);
 
-    // 7. Realistic Lamps (Auto dusk/night, Force On, Force Off + Brightness Dimmer + subtle flicker!)
-    const { lampMode, lampBrightness, ceilingLightOn } = this.lightingSettings;
-    let targetLampPower = 0;
-    if (lampMode === 'on') {
-      targetLampPower = lampBrightness;
-    } else if (lampMode === 'off') {
-      targetLampPower = 0;
-    } else {
-      // Auto mode: smoothly warms on during Golden Hour and shines brightly at Night
-      const autoFactor = THREE.MathUtils.clamp(duskMix * 0.75 + nightMix * 1.15, 0, 1);
-      targetLampPower = autoFactor * lampBrightness;
-    }
-    this.lampCurrentGlow = THREE.MathUtils.damp(this.lampCurrentGlow, targetLampPower, 4.5, dt);
-
-    const t = this.clock.elapsedTime;
-    for (const entry of this.placedMap.values()) {
-      const isLantern = entry.build.lampKind === 'lantern';
-      // Subtle organic tungsten/firefly shimmer so lamps feel alive & authentic
-      const shimmer =
-        this.lampCurrentGlow > 0.02
-          ? isLantern
-            ? 1 + Math.sin(t * 7.2) * 0.055 + Math.sin(t * 13.7) * 0.03
-            : 1 + Math.sin(t * 4.1) * 0.014
-          : 0;
-      const g = this.lampCurrentGlow * shimmer;
-
-      if (entry.build.lampLight) {
-        entry.build.lampLight.intensity = g * (isLantern ? 3.8 : 4.2);
-      }
-      if (entry.build.lampSpot) {
-        entry.build.lampSpot.intensity = g * 7.5;
-      }
-      if (entry.build.lampShadeMat) {
-        entry.build.lampShadeMat.emissiveIntensity = g * (isLantern ? 1.35 : 1.15);
-      }
-      if (entry.build.lampBulbMat) {
-        entry.build.lampBulbMat.emissiveIntensity = g * 2.4;
-      }
-      if (entry.build.lampHaloMat) {
-        entry.build.lampHaloMat.opacity = g * 0.14;
-      }
-    }
-
     // 8. Overhead Room Ceiling Light & Hug Mode Soft Studio Key
-    const targetCeiling = ceilingLightOn ? 4.8 * lampBrightness : 0;
+    const targetCeiling = ceilingLightOn ? 6.2 : 0;
     this.ceilingCurrentGlow = THREE.MathUtils.damp(this.ceilingCurrentGlow, targetCeiling, 6, dt);
     this.ceilingLight.intensity = this.ceilingCurrentGlow;
 
@@ -2056,6 +2227,13 @@ export class HamsterRoomEngine {
           treat.settled = true;
           treat.mesh.rotation.x = 0;
           treat.mesh.rotation.z = 0;
+          if (treat.ignored) {
+            this.scene.remove(treat.mesh);
+            this.disposeObject3D(treat.mesh);
+            this.activeTreats = this.activeTreats.filter((t) => t.id !== treat.id);
+            this.callbacks.onFoodIgnoredOnFloor?.(treat.treatId, treat.pos.x, treat.pos.z);
+            continue;
+          }
         }
       }
       const wallLim = GRID_SIZE / 2 - 0.35;
@@ -2157,9 +2335,9 @@ export class HamsterRoomEngine {
       return;
     }
 
-    // 2. Thirst check -> trot to glass water stand
+    // 2. Thirst check -> trot to glass water stand (autonomous whenever tank has water)
     const water = this.findPlacedByRole('water');
-    if (water && s.thirst < (auto ? 78 : 54)) {
+    if (water && this.waterTankLevel > 0.5 && s.thirst < (auto ? 78 : 54)) {
       const p = water.build.group.position;
       this.aiTarget.set(p.x, 0, p.z + 0.55);
       this.clampToRoom(this.aiTarget);
@@ -2167,7 +2345,16 @@ export class HamsterRoomEngine {
       return;
     }
 
-    // 3. Hunger check -> trot to ceramic food bowl for a cozy grain snack
+    // 3a. House stash snack -> if hungry and treats are stored in the house, snack on one!
+    if (bed && this.storedHouseFood.length > 0 && s.hunger < (auto ? 80 : 68)) {
+      const p = bed.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z + 0.35);
+      this.clampToRoom(this.aiTarget);
+      this.aiState = 'to_house_snack';
+      return;
+    }
+
+    // 3b. Hunger check -> trot to ceramic food bowl for a cozy grain snack
     const bowl = this.findPlacedByRole('food');
     if (bowl && s.hunger < (auto ? 78 : 56)) {
       const p = bowl.build.group.position;
@@ -2333,18 +2520,76 @@ export class HamsterRoomEngine {
       return;
     }
 
+    const nextCollectibleTreat = this.activeTreats.find((t) => !t.ignored);
     if (
       !this.activeTreatTarget &&
-      this.activeTreats.length > 0 &&
+      nextCollectibleTreat &&
       this.aiState !== 'eating' &&
-      this.aiState !== 'sleeping'
+      this.aiState !== 'sleeping' &&
+      this.aiState !== 'carry_to_house'
     ) {
       if (this.aiState === 'auto_wheel') this.hamsterPos.y = 0;
-      this.activeTreatTarget = this.activeTreats[0];
-      this.aiState = 'to_treat';
+      this.activeTreatTarget = nextCollectibleTreat;
+      this.aiState = nextCollectibleTreat.forStorage ? 'to_stash_treat' : 'to_treat';
     }
 
-    if (this.aiState === 'to_treat' && this.activeTreatTarget) {
+    if (this.aiState === 'to_stash_treat' && this.activeTreatTarget) {
+      this.aiTarget.set(
+        this.activeTreatTarget.pos.x,
+        0,
+        this.activeTreatTarget.pos.z
+      );
+      const reached = this.steerTowardTarget(dt, 2.0);
+      moveSpeed = 1.65;
+      this.hamsterPose = 'walk';
+      if (reached && this.activeTreatTarget.settled) {
+        this.carryingStashTreatId = this.activeTreatTarget.treatId;
+        this.scene.remove(this.activeTreatTarget.mesh);
+        this.disposeObject3D(this.activeTreatTarget.mesh);
+        this.activeTreats = this.activeTreats.filter((t) => t.id !== this.activeTreatTarget!.id);
+        this.activeTreatTarget = null;
+        this.hamster.triggerCheekPuff(0.95);
+        cozyAudio.playWoodTap(1.3);
+        const bed = this.findPlacedByRole('bed');
+        if (bed) {
+          const bp = bed.build.group.position;
+          this.aiTarget.set(bp.x, 0, bp.z + 0.32);
+          this.clampToRoom(this.aiTarget);
+          this.aiState = 'carry_to_house';
+        } else {
+          this.carryingStashTreatId = null;
+          this.hamster.triggerCheekPuff(0);
+          this.aiState = 'idle';
+        }
+      }
+    } else if (this.aiState === 'carry_to_house') {
+      const reached = this.steerTowardTarget(dt, 1.75);
+      moveSpeed = 1.4;
+      this.hamsterPose = 'walk';
+      if (reached) {
+        const storedId = this.carryingStashTreatId ?? 'sunflower_seed';
+        this.carryingStashTreatId = null;
+        this.hamster.triggerCheekPuff(0);
+        this.hamster.triggerHappyHop(0.75);
+        cozyAudio.playHappyChirp(2);
+        this.spawnParticles(this.hamsterPos.x, 0.35, this.hamsterPos.z, 'sparkle', 4);
+        this.callbacks.onFoodStoredInHouse?.(storedId);
+        this.aiState = 'idle';
+        this.aiTimer = 1.6;
+      }
+    } else if (this.aiState === 'to_house_snack') {
+      const reached = this.steerTowardTarget(dt, 1.5);
+      moveSpeed = 1.25;
+      this.hamsterPose = 'walk';
+      if (reached) {
+        this.hamster.triggerCheekPuff(0.8);
+        cozyAudio.playNibbleCrunch();
+        this.spawnParticles(this.hamsterPos.x, 0.32, this.hamsterPos.z, 'crumb', 3);
+        this.callbacks.onAteHouseStash?.();
+        this.aiState = 'idle';
+        this.aiTimer = 2.0;
+      }
+    } else if (this.aiState === 'to_treat' && this.activeTreatTarget) {
       this.aiTarget.set(
         this.activeTreatTarget.pos.x,
         0,
@@ -2436,6 +2681,9 @@ export class HamsterRoomEngine {
         this.spawnParticles(this.hamsterPos.x, 0.42, this.hamsterPos.z, 'drop', 2);
       }
       if (this.aiTimer <= 0) {
+        this.waterTankLevel = Math.max(0, this.waterTankLevel - 15);
+        this.syncWaterTankMesh();
+        this.callbacks.onWaterTankLevelChanged?.(Math.round(this.waterTankLevel), false);
         this.callbacks.onDrankWater();
         cozyAudio.playHappyChirp(1);
         this.aiState = 'idle';
@@ -2638,16 +2886,89 @@ export class HamsterRoomEngine {
     this.frameId = window.setTimeout(poll, 5);
   }
 
+  private updateLongPress(dt: number): void {
+    const lp = this.longPressTarget;
+    if (!lp) return;
+    const heldMs = performance.now() - lp.startedAt;
+
+    if (lp.role === 'water' && heldMs >= 260) {
+      lp.fired = true;
+      if (this.waterTankLevel < 100) {
+        this.waterTankLevel = Math.min(100, this.waterTankLevel + 48 * dt);
+        this.syncWaterTankMesh();
+        this.waterFillSoundTimer -= dt;
+        if (this.waterFillSoundTimer <= 0) {
+          this.waterFillSoundTimer = 0.22;
+          cozyAudio.playWaterSip();
+          const water = this.findPlacedByRole('water');
+          if (water) {
+            const p = water.build.group.position;
+            this.spawnParticles(p.x, 0.72, p.z + 0.04, 'drop', 2);
+          }
+        }
+        this.callbacks.onWaterTankLevelChanged?.(Math.round(this.waterTankLevel), true);
+      }
+    } else if (lp.role === 'lamp' && heldMs >= 420 && !lp.fired) {
+      lp.fired = true;
+      const obj = this.placedMap.get(lp.instanceId);
+      if (obj) {
+        const curStep = obj.data.lampIntensityStep ?? 2;
+        const nextStep = ((curStep + 1) % 3) as 0 | 1 | 2;
+        obj.data = { ...obj.data, lampOn: true, lampIntensityStep: nextStep };
+        cozyAudio.playWoodTap(1.25 + nextStep * 0.2);
+        this.callbacks.onLampUpdated?.(lp.instanceId, true, nextStep, true);
+      }
+    }
+  }
+
+  private emitWaterTankOverlay(): void {
+    if (!this.callbacks.onWaterTankOverlay) return;
+    const now = performance.now();
+    if (now - this.lastWaterOverlayEmit < 65) return;
+    this.lastWaterOverlayEmit = now;
+
+    const water = this.findPlacedByRole('water');
+    if (!water || this.interactionMode === 'hug' || this.interactionMode === 'wheel_game') {
+      this.callbacks.onWaterTankOverlay({
+        visible: false,
+        x: 0,
+        y: 0,
+        level: Math.round(this.waterTankLevel),
+        filling: false,
+      });
+      return;
+    }
+
+    const p = water.build.group.position;
+    _v1.set(p.x + 0.34, 0.62, p.z + 0.04);
+    _v1.project(this.camera);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const sx = (_v1.x * 0.5 + 0.5) * w;
+    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
+
+    this.callbacks.onWaterTankOverlay({
+      visible,
+      x: sx,
+      y: sy,
+      level: Math.round(this.waterTankLevel),
+      filling: Boolean(this.longPressTarget?.role === 'water' && this.longPressTarget.fired),
+    });
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
     const dt = Math.min(this.clock.getDelta(), 0.08);
 
+    this.updateLongPress(dt);
     this.updateDayNightCycle(dt);
     this.updatePhysicsTreats(dt);
     this.updateInteractiveToys(dt);
     this.updateHamsterAI(dt);
     this.updateParticles(dt);
     this.updateCameraFollow(dt);
+    this.emitWaterTankOverlay();
 
     this.renderer.render(this.scene, this.camera);
 
@@ -2725,6 +3046,8 @@ export class HamsterRoomEngine {
     this.dropGeo?.dispose();
 
     this.clearForageArena();
+    this.clearGroupChildren(this.houseStashGroup);
+    this.clearGroupChildren(this.ignoredFoodGroup);
     for (const entry of this.placedMap.values()) {
       this.disposeObject3D(entry.build.group);
     }

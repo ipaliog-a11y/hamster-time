@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { createDefaultSave, loadGameSave, saveGameData } from './storage';
+import { createDefaultSave, loadGameSave, resetGameSave, saveGameData } from './storage';
 
 function installMockStorage() {
   const store = new Map<string, string>();
@@ -40,6 +40,9 @@ describe('storage persistence & migration', () => {
     save.adopted = true;
     save.name = 'Biscuit';
     save.coins = 250;
+    save.dayDurationMinutes = 2;
+    save.playtimeDays = 3.5;
+    save.waterTankLevel = 42;
     save.ownedWallpapers = ['wp_sage_stripe'];
     saveGameData(save);
 
@@ -47,6 +50,9 @@ describe('storage persistence & migration', () => {
     expect(loaded.adopted).toBe(true);
     expect(loaded.name).toBe('Biscuit');
     expect(loaded.coins).toBe(250);
+    expect(loaded.dayDurationMinutes).toBe(2);
+    expect(loaded.playtimeDays).toBe(3.5);
+    expect(loaded.waterTankLevel).toBe(42);
     expect(loaded.ownedWallpapers).toContain('wp_oat_linen');
     expect(loaded.ownedWallpapers).toContain('wp_sage_stripe');
   });
@@ -63,5 +69,26 @@ describe('storage persistence & migration', () => {
     const loaded = loadGameSave();
     expect(loaded.placedItems[0]).toMatchObject({ gridX: 4, gridZ: 5 });
     expect(loaded.placedItems[1]).toMatchObject({ gridX: 5, gridZ: 4 });
+  });
+
+  it('resets game save back to fresh defaults and caps stored house food at 4', () => {
+    installMockStorage();
+    const save = createDefaultSave();
+    save.adopted = true;
+    save.coins = 999;
+    save.storedHouseFood = [
+      { id: '1', treatId: 'sunflower_seed' },
+      { id: '2', treatId: 'sunflower_seed' },
+      { id: '3', treatId: 'sunflower_seed' },
+      { id: '4', treatId: 'sunflower_seed' },
+      { id: '5', treatId: 'sunflower_seed' },
+    ];
+    saveGameData(save);
+    expect(loadGameSave().storedHouseFood.length).toBe(4);
+
+    const fresh = resetGameSave();
+    expect(fresh.adopted).toBe(false);
+    expect(fresh.coins).toBe(120);
+    expect(loadGameSave()).toEqual(createDefaultSave());
   });
 });

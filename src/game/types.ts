@@ -92,9 +92,13 @@ export interface PlacedItem {
   gridZ: number; // 0..5
   rotation: 0 | 90 | 180 | 270;
   variantId?: string;
+  lampOn?: boolean;
+  lampIntensityStep?: 0 | 1 | 2; // 0 = 35%, 1 = 70%, 2 = 100%
 }
 
 export type TimeMode = 'auto' | 'morning' | 'dusk' | 'night';
+
+export type DayDurationMinutes = 2 | 5 | 10;
 
 export type LampMode = 'auto' | 'on' | 'off';
 
@@ -102,6 +106,27 @@ export interface LightingSettings {
   lampMode: LampMode;
   lampBrightness: number; // 0.2 .. 1.0
   ceilingLightOn: boolean;
+}
+
+export interface StoredHouseFood {
+  id: string;
+  treatId: string;
+}
+
+export interface IgnoredFloorFood {
+  id: string;
+  treatId: string;
+  x: number;
+  z: number;
+  droppedAtDay: number;
+}
+
+export interface WaterTankOverlayState {
+  visible: boolean;
+  x: number;
+  y: number;
+  level: number; // 0..100
+  filling: boolean;
 }
 
 export type CameraMode = 'room' | 'hamster' | 'wheel' | 'hug';
@@ -142,6 +167,11 @@ export interface GameSaveData {
   petStreak: number;
   bestWheelDistance: number;
   bestForageScore: number;
+  playtimeDays: number;
+  dayDurationMinutes: DayDurationMinutes;
+  waterTankLevel: number; // 0..100
+  storedHouseFood: StoredHouseFood[]; // max 4 pieces
+  ignoredFloorFood: IgnoredFloorFood[]; // auto-disappears after 2 in-game days
   activeWallpaper: string;
   activeFloor: string;
   activeWallArt: string;

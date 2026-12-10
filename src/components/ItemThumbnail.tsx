@@ -324,6 +324,40 @@ export const ItemThumbnail: React.FC<ItemThumbnailProps> = ({ item, size = 48 })
           <ellipse cx="24" cy="36" rx="7" ry="3" fill={c2} />
         </g>
       )}
+      {item.id === 'plush_donut_bed' && (
+        <g>
+          <ellipse cx="24" cy="27" rx="16" ry="11" fill={c1} />
+          <ellipse cx="24" cy="26" rx="10" ry="6" fill={c2} />
+          <circle cx="24" cy="36" r="2.2" fill={c2} />
+        </g>
+      )}
+      {item.id === 'mushroom_house' && (
+        <g>
+          <rect x="14" y="23" width="20" height="15" rx="3" fill={c2} />
+          <path d="M19 38 V29 A5 5 0 0 1 29 29 V38 Z" fill="#6E4A2F" />
+          <path d="M8 25 C8 12 40 12 40 25 Z" fill={c1} />
+          <circle cx="17" cy="18" r="2.6" fill="#FFFBF2" />
+          <circle cx="26" cy="15" r="2.2" fill="#FFFBF2" />
+          <circle cx="32" cy="20" r="2.4" fill="#FFFBF2" />
+        </g>
+      )}
+      {item.id === 'cedar_cabin' && (
+        <g>
+          <rect x="11" y="21" width="26" height="17" rx="1.5" fill={c1} />
+          <polygon points="8,22 24,9 40,22" fill={c2} />
+          <rect x="19" y="27" width="10" height="11" rx="2" fill="#4A3121" />
+          <rect x="30" y="11" width="4" height="7" fill="#5B3B25" />
+        </g>
+      )}
+      {item.id === 'canopy_bed' && (
+        <g>
+          <rect x="10" y="12" width="28" height="4" rx="1.5" fill={c2} />
+          <line x1="12" y1="15" x2="12" y2="38" stroke="#6E4A2F" strokeWidth="2.5" />
+          <line x1="36" y1="15" x2="36" y2="38" stroke="#6E4A2F" strokeWidth="2.5" />
+          <rect x="12" y="28" width="24" height="6" rx="2" fill={c1} />
+          <rect x="13" y="25" width="8" height="4" rx="1.5" fill={c2} />
+        </g>
+      )}
       {item.id === 'water_station' && (
         <g>
           <rect x="14" y="36" width="20" height="4" rx="2" fill={c2} />

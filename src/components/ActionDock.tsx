@@ -5,12 +5,9 @@ import {
   ChevronDown,
   ChevronUp,
   Cookie,
-  Droplets,
   Grid2x2,
   Hand,
   HeartHandshake,
-  LampFloor,
-  Moon,
   ShoppingBag,
   Sparkles,
   Volume2,
@@ -23,8 +20,7 @@ interface ActionDockProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   interactionMode: InteractionMode;
-  activeDrawer: 'none' | 'shop' | 'inventory' | 'lights';
-  isSleeping: boolean;
+  activeDrawer: 'none' | 'shop' | 'inventory' | 'settings';
   autoCare: boolean;
   totalTreats: number;
   cameraMode: CameraMode;
@@ -32,15 +28,12 @@ interface ActionDockProps {
   onPet: () => void;
   onEnterHug: () => void;
   onQuickTreat: () => void;
-  onWater: () => void;
-  onToggleSleep: () => void;
   onStartWheelGame: () => void;
   onStartForageGame: () => void;
   onToggleAutoCare: () => void;
   onToggleDecorate: () => void;
   onToggleShop: () => void;
   onToggleInventory: () => void;
-  onToggleLights: () => void;
   onToggleCamera: () => void;
   onToggleMute: () => void;
 }
@@ -50,7 +43,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onToggleCollapse,
   interactionMode,
   activeDrawer,
-  isSleeping,
   autoCare,
   totalTreats,
   cameraMode,
@@ -58,15 +50,12 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onPet,
   onEnterHug,
   onQuickTreat,
-  onWater,
-  onToggleSleep,
   onStartWheelGame,
   onStartForageGame,
   onToggleAutoCare,
   onToggleDecorate,
   onToggleShop,
   onToggleInventory,
-  onToggleLights,
   onToggleCamera,
   onToggleMute,
 }) => {
@@ -86,12 +75,12 @@ export const ActionDock: React.FC<ActionDockProps> = ({
       >
         {collapsed ? (
           <>
-            <ChevronUp className="w-3.5 h-3.5" />
+            <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
             Show Controls
           </>
         ) : (
           <>
-            <ChevronDown className="w-3.5 h-3.5" />
+            <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
             Hide Controls
           </>
         )}
@@ -99,14 +88,14 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
       {/* Unified Horizontal Control Dock */}
       <div className="max-w-[min(1060px,96vw)] overflow-x-auto cozy-scroll rounded-2xl bg-[rgba(250,247,242,0.95)] border border-[#DFD5C8] shadow-[0_14px_36px_rgba(44,34,30,0.16)] px-2.5 py-2 flex items-center gap-1.5 text-[#2C221E]">
-        {/* Care & Hug Actions */}
+        {/* Care & Hug Actions (Water & Nap are triggered directly on the 3D tank & bed/house!) */}
         <button
           type="button"
           onClick={onPet}
           title="Pet hamster (or stroke directly in the room)"
           className="px-2.5 py-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
         >
-          <Hand className="w-4 h-4 text-[#C4514B]" />
+          <Hand className="w-4 h-4 text-[#C4514B]" aria-hidden="true" />
           <span>Pet</span>
         </button>
 
@@ -116,7 +105,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           title="Pick up hamster for close-up 360° view with real fur physics"
           className="px-3 py-2 rounded-xl bg-[#C4514B] hover:bg-[#AA403B] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
         >
-          <HeartHandshake className="w-4 h-4" />
+          <HeartHandshake className="w-4 h-4" aria-hidden="true" />
           <span>Hug</span>
         </button>
 
@@ -126,36 +115,9 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           title="Toss a treat onto the floor"
           className="px-3 py-2 rounded-xl bg-[#C97A2B] hover:bg-[#AE651F] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
         >
-          <Cookie className="w-4 h-4" />
+          <Cookie className="w-4 h-4" aria-hidden="true" />
           <span>Treat</span>
           <span className="font-mono-num text-[11px] opacity-90">({totalTreats})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onWater}
-          aria-label="Send hamster to drink water"
-          title="Send hamster to drink water"
-          className="px-2.5 py-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Droplets className="w-4 h-4 text-[#4A7FA7]" aria-hidden="true" />
-          <span className="hidden sm:inline">Water</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleSleep}
-          aria-label={isSleeping ? 'Wake hamster from nap' : 'Tuck hamster into cozy hideout'}
-          aria-pressed={isSleeping}
-          title={isSleeping ? 'Wake hamster from nap' : 'Tuck hamster into cozy hideout'}
-          className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-            isSleeping
-              ? 'bg-[#5B598A] text-white hover:bg-[#4B4978]'
-              : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
-          }`}
-        >
-          <Moon className="w-4 h-4" aria-hidden="true" />
-          <span className="hidden sm:inline">{isSleeping ? 'Wake' : 'Nap'}</span>
         </button>
 
         <button
@@ -240,22 +202,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
         <div className="w-px h-6 bg-[#DFD5C8] mx-0.5 shrink-0" aria-hidden="true" />
 
-        {/* Room Lights, Camera & Audio */}
-        <button
-          type="button"
-          onClick={onToggleLights}
-          aria-expanded={activeDrawer === 'lights'}
-          title="Room lighting, sky phase, and lamp dimmer"
-          className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-            activeDrawer === 'lights'
-              ? 'bg-[#2C221E] text-[#FAF7F2]'
-              : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
-          }`}
-        >
-          <LampFloor className="w-4 h-4 text-[#C97A2B]" aria-hidden="true" />
-          <span>Lights</span>
-        </button>
-
+        {/* Camera & Audio */}
         <button
           type="button"
           onClick={onToggleCamera}

@@ -1,156 +1,155 @@
 import React from 'react';
-import { Coins, Droplets, Heart, Moon, Utensils } from 'lucide-react';
-import { HAMSTER_BREEDS } from '../game/catalog';
-import { HamsterBreedId, HamsterStats } from '../game/types';
+import { Coins, Droplets, Heart, Moon, Settings, Utensils } from 'lucide-react';
+import { HamsterStats } from '../game/types';
 
 interface StatusHudProps {
-  name: string;
-  breed: HamsterBreedId;
   coins: number;
   stats: HamsterStats;
   isSleeping: boolean;
   autoCare: boolean;
-  timeLabel: string;
+  playtimeDays: number;
+  onOpenSettings: () => void;
 }
 
-function getStatDescriptor(kind: keyof HamsterStats, val: number, isSleeping: boolean): string {
-  if (kind === 'sleepiness') {
-    if (isSleeping) return 'Napping';
-    if (val >= 75) return 'Drowsy';
-    if (val >= 45) return 'Cozy';
-    return 'Rested';
-  }
-  if (kind === 'happiness') {
-    if (val >= 80) return 'Joyful';
-    if (val >= 50) return 'Content';
-    return 'Lonely';
-  }
-  if (kind === 'hunger') {
-    if (val >= 75) return 'Full';
-    if (val >= 40) return 'Peckish';
-    return 'Hungry';
-  }
-  if (val >= 75) return 'Hydrated';
-  if (val >= 40) return 'Sip soon';
-  return 'Thirsty';
+interface FloatingBarProps {
+  label: string;
+  value: number;
+  icon: React.ReactNode;
+  barColor: string;
+  urgent: boolean;
 }
+
+const FloatingStatBar: React.FC<FloatingBarProps> = ({
+  label,
+  value,
+  icon,
+  barColor,
+  urgent,
+}) => {
+  const rounded = Math.round(value);
+  return (
+    <div className="flex items-center gap-2 min-w-[126px] sm:min-w-[144px]">
+      <span
+        className="w-6 h-6 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8]/80 shadow-sm flex items-center justify-center shrink-0"
+        aria-hidden="true"
+      >
+        {icon}
+      </span>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-center justify-between gap-1 text-[11px] leading-none">
+          <span className="font-semibold text-[#2C221E] drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)] truncate">
+            {label}
+          </span>
+          <span
+            className={`font-mono-num font-bold drop-shadow-[0_1px_2px_rgba(255,255,255,0.85)] ${
+              urgent ? 'text-[#B53D37]' : 'text-[#3D2F26]'
+            }`}
+          >
+            {rounded}%
+          </span>
+        </div>
+        <div
+          className="mt-1 h-2 w-full rounded-full bg-[rgba(232,223,210,0.88)] border border-[rgba(255,255,255,0.55)] shadow-sm overflow-hidden"
+          role="progressbar"
+          aria-label={label}
+          aria-valuenow={rounded}
+          aria-valuemin={0}
+          aria-valuemax={100}
+        >
+          <div
+            className="h-full rounded-full transition-[width] duration-200"
+            style={{
+              width: `${Math.max(4, Math.min(100, rounded))}%`,
+              backgroundColor: urgent ? '#C4514B' : barColor,
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const StatusHud: React.FC<StatusHudProps> = ({
-  name,
-  breed,
   coins,
   stats,
   isSleeping,
   autoCare,
-  timeLabel,
+  playtimeDays,
+  onOpenSettings,
 }) => {
-  const breedSpec = HAMSTER_BREEDS[breed];
-
-  const rows: Array<{
-    key: keyof HamsterStats;
-    label: string;
-    value: number;
-    icon: React.ReactNode;
-    barColor: string;
-    urgent: boolean;
-  }> = [
-    {
-      key: 'happiness',
-      label: 'Happiness',
-      value: Math.round(stats.happiness),
-      icon: <Heart className="w-3.5 h-3.5 text-[#C4514B] shrink-0" />,
-      barColor: '#C4514B',
-      urgent: stats.happiness < 35,
-    },
-    {
-      key: 'hunger',
-      label: 'Hunger',
-      value: Math.round(stats.hunger),
-      icon: <Utensils className="w-3.5 h-3.5 text-[#C97A2B] shrink-0" />,
-      barColor: '#C97A2B',
-      urgent: stats.hunger < 35,
-    },
-    {
-      key: 'thirst',
-      label: 'Thirst',
-      value: Math.round(stats.thirst),
-      icon: <Droplets className="w-3.5 h-3.5 text-[#4A7FA7] shrink-0" />,
-      barColor: '#4A7FA7',
-      urgent: stats.thirst < 35,
-    },
-    {
-      key: 'sleepiness',
-      label: 'Sleepiness',
-      value: Math.round(stats.sleepiness),
-      icon: <Moon className="w-3.5 h-3.5 text-[#68669C] shrink-0" />,
-      barColor: '#68669C',
-      urgent: stats.sleepiness > 75 && !isSleeping,
-    },
-  ];
+  const dayNumber = Math.floor(playtimeDays) + 1;
 
   return (
-    <div className="fixed top-4 left-4 z-20 pointer-events-auto max-w-[330px] w-[calc(100vw-32px)] sm:w-[320px] rounded-2xl bg-[rgba(250,247,242,0.93)] border border-[#DFD5C8] shadow-[0_8px_24px_rgba(44,34,30,0.12)] px-4 py-3 text-[#2C221E]">
-      {/* Header Row: Name + Coins */}
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="min-w-0">
-          <div className="font-display text-lg font-bold leading-none truncate">{name}</div>
-          <div className="text-[11px] text-[#786353] mt-1 truncate">
-            {breedSpec.name} <span aria-hidden="true">·</span> {timeLabel}
+    <>
+      {/* Floating Stat Bars Top-Left (No Enclosing Box): Hunger & Thirst on top, Happiness & Sleepiness below */}
+      <div className="fixed top-4 left-4 z-20 pointer-events-none flex flex-col gap-2">
+        <div className="flex items-center gap-3.5">
+          <FloatingStatBar
+            label="Hunger"
+            value={stats.hunger}
+            icon={<Utensils className="w-3.5 h-3.5 text-[#C97A2B]" />}
+            barColor="#C97A2B"
+            urgent={stats.hunger < 35}
+          />
+          <FloatingStatBar
+            label="Thirst"
+            value={stats.thirst}
+            icon={<Droplets className="w-3.5 h-3.5 text-[#4A7FA7]" />}
+            barColor="#4A7FA7"
+            urgent={stats.thirst < 35}
+          />
+        </div>
+        <div className="flex items-center gap-3.5">
+          <FloatingStatBar
+            label="Happiness"
+            value={stats.happiness}
+            icon={<Heart className="w-3.5 h-3.5 text-[#C4514B]" />}
+            barColor="#C4514B"
+            urgent={stats.happiness < 35}
+          />
+          <FloatingStatBar
+            label={isSleeping ? 'Napping' : 'Sleepiness'}
+            value={stats.sleepiness}
+            icon={<Moon className="w-3.5 h-3.5 text-[#68669C]" />}
+            barColor="#68669C"
+            urgent={stats.sleepiness > 75 && !isSleeping}
+          />
+        </div>
+        {autoCare && (
+          <div className="text-[11px] font-semibold text-[#2F6842] drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]">
+            Auto Care active · No coins earned
           </div>
-          {autoCare && (
-            <div className="text-[11px] font-medium text-[#4A7C59] mt-0.5 truncate">
-              Auto Care active <span aria-hidden="true">·</span> No coins earned
-            </div>
-          )}
-        </div>
-        <div
-          className="flex items-center gap-1.5 shrink-0 font-mono-num text-sm font-semibold text-[#8C5A16]"
-          title="Sunflower Coins"
-        >
-          <Coins className="w-4 h-4 text-[#D49B2A]" />
-          <span>{coins}</span>
-        </div>
+        )}
       </div>
 
-      {/* 4 Real-Time Condition Bars */}
-      <div className="mt-2.5 grid grid-cols-2 gap-x-3.5 gap-y-2">
-        {rows.map((row) => (
-          <div key={row.key} className="min-w-0">
-            <div className="flex items-center justify-between gap-1 text-[11px]">
-              <span className="flex items-center gap-1 font-medium text-[#4D3D33] truncate">
-                {row.icon}
-                <span>{row.label}</span>
-              </span>
-              <span
-                className={`font-mono-num text-[11px] font-semibold shrink-0 ${
-                  row.urgent ? 'text-[#B53D37]' : 'text-[#6A574A]'
-                }`}
-              >
-                {row.value}%
-              </span>
-            </div>
-            <div
-              className="mt-1 h-1.5 w-full rounded-full bg-[#E8DFD2] overflow-hidden"
-              role="progressbar"
-              aria-label={row.label}
-              aria-valuenow={row.value}
-              aria-valuemin={0}
-              aria-valuemax={100}
-            >
-              <div
-                className="h-full rounded-full transition-[width] duration-200"
-                style={{
-                  width: `${Math.max(4, Math.min(100, row.value))}%`,
-                  backgroundColor: row.urgent ? '#C4514B' : row.barColor,
-                }}
-              />
-            </div>
-            <div className="text-[10px] text-[#836F5E] mt-0.5 leading-none">
-              {getStatDescriptor(row.key, row.value, isSleeping)}
-            </div>
-          </div>
-        ))}
+      {/* Top-Right Standalone Coins + Day Counter + Settings Gear */}
+      <div className="fixed top-4 right-4 z-20 flex items-center gap-2.5">
+        <div
+          className="px-2.5 py-1.5 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm text-[11px] font-mono-num font-semibold text-[#5E4B3E]"
+          title={`${playtimeDays.toFixed(1)} in-game days played`}
+        >
+          Day {dayNumber}
+        </div>
+
+        <div
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[rgba(250,247,242,0.9)] border border-[#DFD5C8] shadow-sm font-mono-num text-sm font-bold text-[#8C5A16]"
+          title="Sunflower Coins"
+          aria-label={`${coins} Sunflower Coins`}
+        >
+          <Coins className="w-4 h-4 text-[#D49B2A]" aria-hidden="true" />
+          <span>{coins}</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          aria-label="Open Settings"
+          title="Settings"
+          className="w-9 h-9 rounded-full bg-[rgba(250,247,242,0.92)] hover:bg-[#FFFDF9] border border-[#DFD5C8] shadow-sm flex items-center justify-center text-[#4D3D33] transition-colors"
+        >
+          <Settings className="w-4 h-4" aria-hidden="true" />
+        </button>
       </div>
-    </div>
+    </>
   );
 };

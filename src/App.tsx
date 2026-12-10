@@ -10,8 +10,9 @@ import { DecorateBar } from './components/DecorateBar';
 import { ForageMiniGameHud } from './components/ForageMiniGameHud';
 import { HugModeHud } from './components/HugModeHud';
 import { BagTab, InventoryDrawer } from './components/InventoryDrawer';
-import { LightingPopover } from './components/LightingPopover';
+import { SettingsModal } from './components/SettingsModal';
 import { ShopDrawer } from './components/ShopDrawer';
+import { SideLightingControls } from './components/SideLightingControls';
 import { StatusHud } from './components/StatusHud';
 import { WheelMiniGameHud } from './components/WheelMiniGameHud';
 import { cozyAudio } from './game/audio';
@@ -21,18 +22,21 @@ import {
   calculateForageCoins,
   calculateWheelCoins,
   getItemVariant,
+  pruneExpiredFloorFood,
 } from './game/catalog';
-import { loadGameSave, saveGameData } from './game/storage';
+import { loadGameSave, resetGameSave, saveGameData } from './game/storage';
 import {
   CameraMode,
   CatalogItem,
+  DayDurationMinutes,
   FloatingToast,
   ForageGameState,
   GameSaveData,
   HamsterBreedId,
   InteractionMode,
-  LampMode,
   PlacedItem,
+  TimeMode,
+  WaterTankOverlayState,
   WheelGameState,
 } from './game/types';
 import { HamsterRoomEngine } from './three/roomScene';
@@ -68,14 +72,19 @@ const INITIAL_FORAGE_STATE: ForageGameState = {
 export default function App() {
   const [save, setSave] = useState<GameSaveData>(() => loadGameSave());
   const [isSleeping, setIsSleeping] = useState(false);
-  const [timeLabel, setTimeLabel] = useState('Sunlit Morning');
-  const [isNight, setIsNight] = useState(false);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('care');
-  const [activeDrawer, setActiveDrawer] = useState<'none' | 'shop' | 'inventory' | 'lights'>('none');
+  const [activeDrawer, setActiveDrawer] = useState<'none' | 'shop' | 'inventory' | 'settings'>('none');
   const [inventoryInitialTab, setInventoryInitialTab] = useState<BagTab>('treats');
   const [cameraMode, setCameraMode] = useState<CameraMode>('room');
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [webglError, setWebglError] = useState(false);
+  const [waterOverlay, setWaterOverlay] = useState<WaterTankOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    level: save.waterTankLevel,
+    filling: false,
+  });
 
   // Decorate mode state
   const [placingItemId, setPlacingItemId] = useState<string | null>(null);
@@ -101,8 +110,6 @@ export default function App() {
   wheelGameRef.current = wheelGame;
   const forageGameRef = useRef(forageGame);
   forageGameRef.current = forageGame;
-  const isNightRef = useRef(isNight);
-  isNightRef.current = isNight;
   const lastSavedAtRef = useRef(0);
 
   const showToast = useCallback((text: string, tone: FloatingToast['tone'] = 'amber') => {
@@ -130,6 +137,10 @@ export default function App() {
     save.petStreak,
     save.bestWheelDistance,
     save.bestForageScore,
+    save.dayDurationMinutes,
+    save.waterTankLevel,
+    save.storedHouseFood,
+    save.ignoredFloorFood,
     save.activeWallpaper,
     save.activeFloor,
     save.activeWallArt,
@@ -268,15 +279,80 @@ export default function App() {
         onClickedWheel: () => {
           startWheelGameRef.current();
         },
-        onClickedLamp: () => {
-          const cur = saveRef.current.lighting.lampMode;
-          const next: LampMode =
-            cur === 'on' ? 'off' : cur === 'off' ? 'on' : isNightRef.current ? 'off' : 'on';
+        onLampUpdated: (instanceId, lampOn, intensityStep, isIntensityChange) => {
           setSave((prev) => ({
             ...prev,
-            lighting: { ...prev.lighting, lampMode: next },
+            placedItems: prev.placedItems.map((p) =>
+              p.instanceId === instanceId ? { ...p, lampOn, lampIntensityStep: intensityStep } : p
+            ),
           }));
-          showToast(next === 'on' ? 'Room lamps switched on' : 'Room lamps switched off', 'amber');
+          if (isIntensityChange) {
+            const label = intensityStep === 0 ? 'Low' : intensityStep === 1 ? 'Medium' : 'High';
+            showToast(`Lamp brightness: ${label}`, 'amber');
+          } else {
+            showToast(lampOn ? 'Lamp switched on' : 'Lamp switched off', 'amber');
+          }
+        },
+        onWaterTankLevelChanged: (level, filling) => {
+          setSave((prev) =>
+            Math.round(prev.waterTankLevel) === level ? prev : { ...prev, waterTankLevel: level }
+          );
+          if (!filling && level <= 0) {
+            showToast('Water tank is empty! Long-press the tank to refill.', 'sky');
+          }
+        },
+        onWaterTankOverlay: (overlay) => {
+          setWaterOverlay(overlay);
+        },
+        onFoodStoredInHouse: (treatId) => {
+          const item = CATALOG_BY_ID[treatId];
+          const nextCount = Math.min(4, saveRef.current.storedHouseFood.length + 1);
+          setSave((prev) => ({
+            ...prev,
+            storedHouseFood:
+              prev.storedHouseFood.length >= 4
+                ? prev.storedHouseFood
+                : [...prev.storedHouseFood, { id: `stash_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, treatId }],
+          }));
+          showToast(
+            `${saveRef.current.name} stashed ${item?.name ?? 'food'} in the house (${nextCount}/4)`,
+            'sage'
+          );
+        },
+        onFoodIgnoredOnFloor: (treatId, x, z) => {
+          setSave((prev) => ({
+            ...prev,
+            ignoredFloorFood: [
+              ...prev.ignoredFloorFood,
+              {
+                id: `ign_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+                treatId,
+                x,
+                z,
+                droppedAtDay: prev.playtimeDays,
+              },
+            ],
+          }));
+          showToast(
+            `${saveRef.current.name} is full & house stash is full (4/4) — extra food fades in 2 days`,
+            'amber'
+          );
+        },
+        onAteHouseStash: () => {
+          setSave((prev) => {
+            if (prev.storedHouseFood.length === 0) return prev;
+            const [, ...rest] = prev.storedHouseFood;
+            return {
+              ...prev,
+              storedHouseFood: rest,
+              stats: {
+                ...prev.stats,
+                hunger: Math.min(100, prev.stats.hunger + 22),
+                happiness: Math.min(100, prev.stats.happiness + 8),
+              },
+            };
+          });
+          showToast(`${saveRef.current.name} nibbled a stashed treat from the house!`, 'sage');
         },
         onForageCollected: (points, isGolden, carrying, maxCarry) => {
           const prev = forageGameRef.current;
@@ -344,9 +420,8 @@ export default function App() {
         onSelectPlacedItem: (placed) => {
           setSelectedPlaced(placed);
         },
-        onTimeOfDayLabel: (label, nightFlag) => {
-          setTimeLabel(label);
-          setIsNight(nightFlag);
+        onTimeOfDayLabel: () => {
+          // Handled visually via sky light & room atmosphere
         },
         onWebGLFallback: () => {
           setWebglError(true);
@@ -357,7 +432,10 @@ export default function App() {
     );
 
     engine.setTimeMode(initial.timeMode);
+    engine.setDayDurationMinutes(initial.dayDurationMinutes);
     engine.setLightingSettings(initial.lighting);
+    engine.setWaterTankLevel(initial.waterTankLevel);
+    engine.syncFoodState(initial.storedHouseFood, initial.ignoredFloorFood);
     engine.updateStatsSnapshot(initial.stats, initial.autoCare);
     engineRef.current = engine;
 
@@ -393,14 +471,26 @@ export default function App() {
   }, [save.timeMode]);
 
   useEffect(() => {
+    engineRef.current?.setDayDurationMinutes(save.dayDurationMinutes);
+  }, [save.dayDurationMinutes]);
+
+  useEffect(() => {
     engineRef.current?.setLightingSettings(save.lighting);
   }, [save.lighting]);
+
+  useEffect(() => {
+    engineRef.current?.setWaterTankLevel(save.waterTankLevel);
+  }, [save.waterTankLevel]);
+
+  useEffect(() => {
+    engineRef.current?.syncFoodState(save.storedHouseFood, save.ignoredFloorFood);
+  }, [save.storedHouseFood, save.ignoredFloorFood]);
 
   useEffect(() => {
     engineRef.current?.updateStatsSnapshot(save.stats, save.autoCare);
   }, [save.stats, save.autoCare]);
 
-  // Real-time condition bars tick (every 500ms)
+  // Real-time condition bars, playtime day counter & 2-day ignored food cleanup (every 500ms)
   useEffect(() => {
     if (!save.adopted) return;
     const interval = window.setInterval(() => {
@@ -408,6 +498,10 @@ export default function App() {
         const s = prev.stats;
         const sleeping = isSleeping;
         const inWheel = wheelGame.active && !wheelGame.finished;
+
+        const dayDelta = 0.5 / (prev.dayDurationMinutes * 60);
+        const nextPlaytimeDays = prev.playtimeDays + dayDelta;
+        const nextIgnored = pruneExpiredFloorFood(prev.ignoredFloorFood, nextPlaytimeDays, 2);
 
         let nextHunger = Math.max(0, s.hunger - (inWheel ? 0.25 : sleeping ? 0.05 : 0.14));
         let nextThirst = Math.max(0, s.thirst - (inWheel ? 0.35 : sleeping ? 0.06 : 0.18));
@@ -433,6 +527,8 @@ export default function App() {
 
         return {
           ...prev,
+          playtimeDays: nextPlaytimeDays,
+          ignoredFloorFood: nextIgnored,
           stats: {
             happiness: nextHappiness,
             hunger: nextHunger,
@@ -872,6 +968,48 @@ export default function App() {
     });
   }, []);
 
+  const handleCycleTimeMode = useCallback(() => {
+    const order: TimeMode[] = ['auto', 'morning', 'dusk', 'night'];
+    const curIdx = order.indexOf(saveRef.current.timeMode);
+    const nextMode = order[(curIdx + 1) % order.length];
+    cozyAudio.playWoodTap(1.2);
+    setSave((prev) => ({ ...prev, timeMode: nextMode }));
+  }, []);
+
+  const handleToggleCeilingLight = useCallback(() => {
+    const nextOn = !saveRef.current.lighting.ceilingLightOn;
+    cozyAudio.playWoodTap(nextOn ? 1.45 : 0.95);
+    setSave((prev) => ({
+      ...prev,
+      lighting: { ...prev.lighting, ceilingLightOn: nextOn },
+    }));
+  }, []);
+
+  const handleChangeDayDuration = useCallback((minutes: DayDurationMinutes) => {
+    setSave((prev) => ({ ...prev, dayDurationMinutes: minutes }));
+  }, []);
+
+  const handleResetGame = useCallback(() => {
+    engineRef.current?.exitHugMode();
+    engineRef.current?.exitWheelGame();
+    engineRef.current?.exitForageGame();
+    engineRef.current?.cancelPlacing();
+    engineRef.current?.setInteractionMode('care');
+    const fresh = resetGameSave();
+    setSave(fresh);
+    setIsSleeping(false);
+    setInteractionMode('care');
+    setActiveDrawer('none');
+    setCameraMode('room');
+    setPlacingItemId(null);
+    setSelectedPlaced(null);
+    wheelGameRef.current = INITIAL_WHEEL_STATE;
+    setWheelGame(INITIAL_WHEEL_STATE);
+    forageGameRef.current = INITIAL_FORAGE_STATE;
+    setForageGame(INITIAL_FORAGE_STATE);
+    showToast('Game reset — adopt your new hamster!', 'amber');
+  }, [showToast]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -974,14 +1112,65 @@ export default function App() {
       {save.adopted && !webglError && (
         <>
           <StatusHud
-            name={save.name}
-            breed={save.breed}
             coins={save.coins}
             stats={save.stats}
             isSleeping={isSleeping}
             autoCare={save.autoCare}
-            timeLabel={timeLabel}
+            playtimeDays={save.playtimeDays}
+            onOpenSettings={() =>
+              setActiveDrawer((d) => (d === 'settings' ? 'none' : 'settings'))
+            }
           />
+
+          {/* Floating Water Tank Capacity Droplet % Indicator right beside the 3D tank */}
+          {waterOverlay.visible && (
+            <div
+              className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
+                waterOverlay.filling
+                  ? 'scale-110 bg-[#E6F5FC] border-[#4A7FA7] text-[#275A80]'
+                  : waterOverlay.level <= 20
+                  ? 'bg-[#FDF0EE] border-[#D9847E] text-[#A83832]'
+                  : 'bg-[rgba(250,247,242,0.92)] border-[#DFD5C8] text-[#356385]'
+              }`}
+              style={{ left: `${Math.round(waterOverlay.x)}px`, top: `${Math.round(waterOverlay.y)}px` }}
+              aria-hidden="true"
+            >
+              <svg width="14" height="16" viewBox="0 0 14 16" className="shrink-0">
+                <defs>
+                  <clipPath id="water-drop-clip">
+                    <path d="M7 1 C7 1 1.5 7.4 1.5 10.6 A5.5 5.5 0 0 0 12.5 10.6 C12.5 7.4 7 1 7 1 Z" />
+                  </clipPath>
+                </defs>
+                <path
+                  d="M7 1 C7 1 1.5 7.4 1.5 10.6 A5.5 5.5 0 0 0 12.5 10.6 C12.5 7.4 7 1 7 1 Z"
+                  fill="#DCEBF2"
+                  stroke="#4A7FA7"
+                  strokeWidth="1.2"
+                />
+                <rect
+                  x="0"
+                  y={16 - (15 * Math.max(0, Math.min(100, waterOverlay.level))) / 100}
+                  width="14"
+                  height="16"
+                  fill={waterOverlay.level <= 20 ? '#C4514B' : '#4A9BC7'}
+                  clipPath="url(#water-drop-clip)"
+                />
+              </svg>
+              <span className="font-mono-num text-[11px] font-bold leading-none">
+                {waterOverlay.level}%
+              </span>
+            </div>
+          )}
+
+          {/* Side Icon-Only Window Sky Light Button + Ceiling Light Switch underneath */}
+          {interactionMode !== 'hug' && !wheelGame.active && (
+            <SideLightingControls
+              timeMode={save.timeMode}
+              ceilingLightOn={save.lighting.ceilingLightOn}
+              onCycleTimeMode={handleCycleTimeMode}
+              onToggleCeilingLight={handleToggleCeilingLight}
+            />
+          )}
 
           {/* Subtle Top-Center Feedback Toast */}
           {toast && (
@@ -1018,13 +1207,20 @@ export default function App() {
             />
           )}
 
-          {/* Room Light Control Popover */}
-          {activeDrawer === 'lights' && (
-            <LightingPopover
-              timeMode={save.timeMode}
-              lighting={save.lighting}
-              onChangeTimeMode={(mode) => setSave((prev) => ({ ...prev, timeMode: mode }))}
-              onChangeLighting={(lighting) => setSave((prev) => ({ ...prev, lighting }))}
+          {/* Settings Menu Modal */}
+          {activeDrawer === 'settings' && (
+            <SettingsModal
+              playtimeDays={save.playtimeDays}
+              dayDurationMinutes={save.dayDurationMinutes}
+              autoCare={save.autoCare}
+              muted={save.muted}
+              storedFoodCount={save.storedHouseFood.length}
+              onChangeDayDuration={handleChangeDayDuration}
+              onToggleAutoCare={handleToggleAutoCare}
+              onToggleMute={() =>
+                setSave((prev) => ({ ...prev, muted: !prev.muted }))
+              }
+              onResetGame={handleResetGame}
               onClose={() => setActiveDrawer('none')}
             />
           )}
@@ -1078,7 +1274,7 @@ export default function App() {
             />
           )}
 
-          {/* Close-Up Hug Mode Bar, Wheel Mini-Game Overlay, OR Collapsible Bottom Dock */}
+          {/* Close-Up Hug Mode Bar, Mini-Game Overlays, OR Collapsible Bottom Dock */}
           {interactionMode === 'hug' ? (
             <HugModeHud
               hamsterName={save.name}
@@ -1114,7 +1310,6 @@ export default function App() {
               onToggleCollapse={() => setDockCollapsed((c) => !c)}
               interactionMode={interactionMode}
               activeDrawer={activeDrawer}
-              isSleeping={isSleeping}
               autoCare={save.autoCare}
               totalTreats={totalTreats}
               cameraMode={cameraMode}
@@ -1122,15 +1317,6 @@ export default function App() {
               onPet={() => engineRef.current?.triggerPetFromButton()}
               onEnterHug={handleEnterHug}
               onQuickTreat={handleQuickTreat}
-              onWater={() => {
-                const ok = engineRef.current?.commandDrink();
-                if (!ok) {
-                  showToast('Place a Glass Water Stand in your room to hydrate!', 'berry');
-                }
-              }}
-              onToggleSleep={() => {
-                engineRef.current?.commandToggleSleep();
-              }}
               onStartWheelGame={startWheelGame}
               onStartForageGame={startForageGame}
               onToggleAutoCare={handleToggleAutoCare}
@@ -1141,9 +1327,6 @@ export default function App() {
               }}
               onToggleInventory={() => {
                 setActiveDrawer((d) => (d === 'inventory' ? 'none' : 'inventory'));
-              }}
-              onToggleLights={() => {
-                setActiveDrawer((d) => (d === 'lights' ? 'none' : 'lights'));
               }}
               onToggleCamera={handleToggleCamera}
               onToggleMute={() =>

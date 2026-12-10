@@ -163,7 +163,11 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
                 )}
                 <div className="mt-2.5 flex items-center justify-between gap-2">
                   <span className="font-mono-num text-xs font-semibold text-[#8C5A16]">
-                    {item.price === 0 ? 'Starter' : `${item.price} coins`}
+                    {item.price === 0
+                      ? item.category === 'treat'
+                        ? 'Free'
+                        : 'Starter'
+                      : `${item.price} coins`}
                   </span>
                   {isOwnedSurface ? (
                     <span className="text-xs font-semibold text-[#4A7C59]">Owned</span>
@@ -174,11 +178,13 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
                       onClick={() => onBuyItem(item)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                         canAfford
-                          ? 'bg-[#C97A2B] hover:bg-[#AF661E] text-white'
+                          ? item.price === 0
+                            ? 'bg-[#4A7C59] hover:bg-[#3C6849] text-white'
+                            : 'bg-[#C97A2B] hover:bg-[#AF661E] text-white'
                           : 'bg-[#EBE3D7] text-[#9E8D7D] cursor-not-allowed'
                       }`}
                     >
-                      Buy
+                      {item.price === 0 ? 'Get Free' : 'Buy'}
                     </button>
                   )}
                 </div>

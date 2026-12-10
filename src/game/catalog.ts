@@ -85,12 +85,12 @@ const HIDEOUT_VARIANTS: TextureVariantOption[] = [
 ];
 
 export const CATALOG_ITEMS: CatalogItem[] = [
-  // ==================== TREATS ====================
+  // ==================== TREATS (FREE!) ====================
   {
     id: 'sunflower_seed',
     name: 'Sunflower Seeds',
     category: 'treat',
-    price: 8,
+    price: 0,
     description: 'Crunchy roasted striped seeds. Every hamster’s classic favorite.',
     accentHex: '#4F4942',
     secondaryHex: '#E8DFCF',
@@ -101,7 +101,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     id: 'carrot_coin',
     name: 'Sweet Carrot Coins',
     category: 'treat',
-    price: 12,
+    price: 0,
     description: 'Crisp garden carrot slices packed with sweet crunch.',
     accentHex: '#E07A38',
     secondaryHex: '#6E9958',
@@ -113,7 +113,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     id: 'strawberry_slice',
     name: 'Fresh Strawberry',
     category: 'treat',
-    price: 18,
+    price: 0,
     description: 'Juicy ruby berry wedge that boosts mood and hydrates too.',
     accentHex: '#C94A4A',
     secondaryHex: '#5D8C51',
@@ -125,7 +125,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     id: 'yogurt_drop',
     name: 'Vanilla Yogurt Drops',
     category: 'treat',
-    price: 22,
+    price: 0,
     description: 'Creamy melt-in-mouth bites for an instant bliss boost.',
     accentHex: '#F3E7D3',
     secondaryHex: '#D8B98E',
@@ -136,7 +136,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     id: 'honey_biscuit',
     name: 'Honey Oat Biscuit',
     category: 'treat',
-    price: 28,
+    price: 0,
     description: 'Hearty baked oat star glazed with clover honey.',
     accentHex: '#C98A3A',
     secondaryHex: '#EDD3A2',
@@ -281,7 +281,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     name: 'Woven Hideout Nest',
     category: 'furniture',
     price: 55,
-    description: 'Snug domed wood & quilted nest where your hamster curls up to nap.',
+    description: 'Snug domed wood & quilted nest where your hamster curls up to nap & stash snacks.',
     accentHex: '#C59A6C',
     secondaryHex: '#D98B7C',
     gridWidth: 1,
@@ -290,11 +290,63 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     textureVariants: HIDEOUT_VARIANTS,
   },
   {
+    id: 'plush_donut_bed',
+    name: 'Plush Donut Cushion Bed',
+    category: 'furniture',
+    price: 65,
+    description: 'Deep bolstered velvet cushion bed generously sized for curled-up hamster naps.',
+    accentHex: '#CF8F84',
+    secondaryHex: '#F5ECE2',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'bed',
+    textureVariants: POUF_VARIANTS,
+  },
+  {
+    id: 'mushroom_house',
+    name: 'Toadstool Cottage House',
+    category: 'furniture',
+    price: 110,
+    description: 'Spacious fairytale mushroom house with a wide arched doorway & cozy bedding inside.',
+    accentHex: '#C85D4F',
+    secondaryHex: '#F6EDE0',
+    gridWidth: 2,
+    gridDepth: 2,
+    interactiveRole: 'bed',
+    textureVariants: POUF_VARIANTS,
+  },
+  {
+    id: 'cedar_cabin',
+    name: 'Cedar Log Cabin House',
+    category: 'furniture',
+    price: 125,
+    description: 'Roomy pitched-roof timber cabin with miniature window & soft hay bed inside.',
+    accentHex: '#A67247',
+    secondaryHex: '#6E4A2F',
+    gridWidth: 2,
+    gridDepth: 2,
+    interactiveRole: 'bed',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'canopy_bed',
+    name: 'Canopy Hammock Bed',
+    category: 'furniture',
+    price: 95,
+    description: 'Wide oak four-poster hamster bed with draped linen canopy and plump mattress.',
+    accentHex: '#78967E',
+    secondaryHex: '#E9DFCF',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'bed',
+    textureVariants: FABRIC_SOFA_VARIANTS,
+  },
+  {
     id: 'water_station',
     name: 'Glass Water Stand',
     category: 'furniture',
     price: 40,
-    description: 'Brass-spout glass sipper on an oak frame. Click to hydrate.',
+    description: 'Brass-spout glass sipper on an oak frame. Tap to drink, long-press to refill.',
     accentHex: '#7CB3CC',
     secondaryHex: '#B68A5D',
     gridWidth: 1,
@@ -318,7 +370,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     name: 'Brass Linen Floor Lamp',
     category: 'furniture',
     price: 70,
-    description: 'Casts a warm conical tungsten glow automatically at dusk & night.',
+    description: 'Tap to switch on/off; long-press to cycle warm brightness levels.',
     accentHex: '#D9A84E',
     secondaryHex: '#F2E7D3',
     gridWidth: 1,
@@ -658,4 +710,18 @@ export function calculateForageCoins(
   if (autoCare) return 0;
   if (treatsCollected <= 0 && score <= 0) return 8;
   return Math.max(12, Math.round(score * 0.42 + treatsCollected * 1.5));
+}
+
+export function pruneExpiredFloorFood<T extends { droppedAtDay: number }>(
+  items: T[],
+  currentDay: number,
+  maxAgeDays = 2
+): T[] {
+  return items.filter((item) => currentDay - item.droppedAtDay < maxAgeDays);
+}
+
+export function lampIntensityFromStep(step: 0 | 1 | 2 | undefined): number {
+  if (step === 0) return 0.4;
+  if (step === 1) return 0.72;
+  return 1.0;
 }

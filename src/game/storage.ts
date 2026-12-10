@@ -18,12 +18,17 @@ export function createDefaultSave(): GameSaveData {
     petStreak: 0,
     bestWheelDistance: 0,
     bestForageScore: 0,
+    playtimeDays: 0,
+    dayDurationMinutes: 5,
+    waterTankLevel: 100,
+    storedHouseFood: [],
+    ignoredFloorFood: [],
     activeWallpaper: 'wp_oat_linen',
     activeFloor: 'fl_warm_oak',
     activeWallArt: 'art_sun_hills',
     timeMode: 'auto',
     lighting: {
-      lampMode: 'auto',
+      lampMode: 'off',
       lampBrightness: 0.85,
       ceilingLightOn: false,
     },
@@ -68,9 +73,31 @@ export function loadGameSave(): GameSaveData {
       return p;
     });
 
+    const validDayDuration =
+      parsed.dayDurationMinutes === 2 ||
+      parsed.dayDurationMinutes === 5 ||
+      parsed.dayDurationMinutes === 10
+        ? parsed.dayDurationMinutes
+        : fallback.dayDurationMinutes;
+
     return {
       ...fallback,
       ...parsed,
+      playtimeDays:
+        typeof parsed.playtimeDays === 'number' && Number.isFinite(parsed.playtimeDays)
+          ? Math.max(0, parsed.playtimeDays)
+          : fallback.playtimeDays,
+      dayDurationMinutes: validDayDuration,
+      waterTankLevel:
+        typeof parsed.waterTankLevel === 'number' && Number.isFinite(parsed.waterTankLevel)
+          ? Math.max(0, Math.min(100, parsed.waterTankLevel))
+          : fallback.waterTankLevel,
+      storedHouseFood: Array.isArray(parsed.storedHouseFood)
+        ? parsed.storedHouseFood.slice(0, 4)
+        : fallback.storedHouseFood,
+      ignoredFloorFood: Array.isArray(parsed.ignoredFloorFood)
+        ? parsed.ignoredFloorFood
+        : fallback.ignoredFloorFood,
       stats: {
         ...fallback.stats,
         ...(parsed.stats ?? {}),
@@ -105,4 +132,13 @@ export function saveGameData(data: GameSaveData): void {
   } catch {
     // Ignore storage quota or sandbox errors
   }
+}
+
+export function resetGameSave(): GameSaveData {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  return createDefaultSave();
 }

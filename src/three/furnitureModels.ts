@@ -13,6 +13,7 @@ export interface FurnitureBuildResult {
   lampHaloMat?: THREE.MeshBasicMaterial;
   lampKind?: 'floor' | 'lantern';
   rollingBall?: THREE.Object3D;
+  waterFillMesh?: THREE.Mesh;
 }
 
 function addContactShadow(
@@ -594,47 +595,260 @@ export function buildFurnitureModel(
     }
 
     case 'hideout_bed': {
-      addContactShadow(group, shadowTex, 0.96, 0.94, 0.44);
+      addContactShadow(group, shadowTex, 1.04, 1.02, 0.44);
       const cushionHex = variant?.secondaryHex ?? '#D98B7C';
-      // Plush quilted cushion base inside
+      // Plush quilted cushion base inside (generous clearance for Golden Syrian)
       const cushionMat = new THREE.MeshStandardMaterial({ color: cushionHex, roughness: 0.92 });
-      const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.39, 0.1, 20), cushionMat);
-      cushion.position.set(0, 0.05, 0.04);
+      const cushion = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.44, 0.09, 22), cushionMat);
+      cushion.position.set(0, 0.045, 0.04);
       group.add(cushion);
 
-      // Sculpted wood-domed hideout shell (3/4 arch with open cozy front)
+      // Sculpted wood-domed hideout shell (wide cozy front opening)
       const domeWall = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.42, 0.45, 0.44, 20, 1, true, 0.55, Math.PI * 2 - 1.1),
+        new THREE.CylinderGeometry(0.47, 0.49, 0.52, 22, 1, true, 0.68, Math.PI * 2 - 1.36),
         oakMat
       );
-      domeWall.position.set(0, 0.22, 0);
+      domeWall.position.set(0, 0.26, 0);
       domeWall.material.side = THREE.DoubleSide;
       group.add(domeWall);
 
       // Sloped chalet roof
-      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.52, 0.32, 8), darkWoodMat);
-      roof.position.set(0, 0.58, 0);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(0.58, 0.34, 8), darkWoodMat);
+      roof.position.set(0, 0.67, 0);
       roof.rotation.y = Math.PI / 8;
       group.add(roof);
 
       // Roof finial & chimney accent
-      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.12), cedarMat);
-      chimney.position.set(0.18, 0.64, -0.12);
+      const chimney = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.22, 0.12), cedarMat);
+      chimney.position.set(0.2, 0.72, -0.12);
       group.add(chimney);
 
       // Arch doorframe trim pillars
-      const frameL = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.44, 10), cedarMat);
-      frameL.position.set(-0.22, 0.22, 0.38);
+      const frameL = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.52, 10), cedarMat);
+      frameL.position.set(-0.29, 0.26, 0.38);
       group.add(frameL);
 
-      const frameR = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 0.44, 10), cedarMat);
-      frameR.position.set(0.22, 0.22, 0.38);
+      const frameR = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.52, 10), cedarMat);
+      frameR.position.set(0.29, 0.26, 0.38);
       group.add(frameR);
 
       // Tiny cream entrance mat
-      const mat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.024, 0.22), creamFabricMat);
-      mat.position.set(0, 0.012, 0.44);
+      const mat = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.024, 0.22), creamFabricMat);
+      mat.position.set(0, 0.012, 0.46);
       group.add(mat);
+      break;
+    }
+
+    case 'plush_donut_bed': {
+      addContactShadow(group, shadowTex, 1.0, 1.0, 0.42);
+      const outerHex = variant?.primaryHex ?? '#CF8F84';
+      const innerHex = variant?.secondaryHex ?? '#F5ECE2';
+      const outerMat = new THREE.MeshPhysicalMaterial({
+        color: outerHex,
+        roughness: 0.92,
+        sheen: 0.8,
+        sheenRoughness: 0.65,
+      });
+      const innerMat = new THREE.MeshPhysicalMaterial({
+        color: innerHex,
+        roughness: 0.94,
+        sheen: 0.7,
+        sheenRoughness: 0.7,
+      });
+
+      // Plump outer bolster ring (0.94 diameter, roomy 0.62 inner sleep well)
+      const bolster = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.135, 16, 28), outerMat);
+      bolster.rotation.x = Math.PI / 2;
+      bolster.position.set(0, 0.145, 0);
+      bolster.scale.set(1.0, 1.0, 0.92);
+      group.add(bolster);
+
+      // Soft sunken inner pillow pad
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.38, 0.09, 22), innerMat);
+      pad.position.set(0, 0.05, 0);
+      group.add(pad);
+
+      // Tiny accent ribbon bow at front
+      const bow = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 10), innerMat);
+      bow.scale.set(1.4, 0.7, 0.7);
+      bow.position.set(0, 0.14, 0.47);
+      group.add(bow);
+      break;
+    }
+
+    case 'mushroom_house': {
+      // Spacious 2x2 fairytale toadstool cottage (fits hamster with generous headroom)
+      addContactShadow(group, shadowTex, 1.78, 1.78, 0.48);
+      const capHex = variant?.primaryHex ?? '#C85D4F';
+      const stemHex = variant?.secondaryHex ?? '#F6EDE0';
+      const capMat = new THREE.MeshStandardMaterial({ color: capHex, roughness: 0.72 });
+      const stemMat = new THREE.MeshStandardMaterial({ color: stemHex, roughness: 0.88 });
+      const spotMat = new THREE.MeshStandardMaterial({ color: '#FFFBF2', roughness: 0.85 });
+      const hayMat = new THREE.MeshStandardMaterial({ color: '#E3C78F', roughness: 0.95 });
+
+      // Cozy interior hay cushion
+      const floorPad = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.66, 0.1, 24), hayMat);
+      floorPad.position.set(0, 0.05, 0.02);
+      group.add(floorPad);
+
+      // Hollow cream stem wall with wide open front arch
+      const stemWall = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.64, 0.72, 0.72, 26, 1, true, 0.56, Math.PI * 2 - 1.12),
+        stemMat
+      );
+      stemWall.position.set(0, 0.36, 0);
+      stemWall.material.side = THREE.DoubleSide;
+      group.add(stemWall);
+
+      // Doorway arch trim posts
+      const doorL = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.68, 10), darkWoodMat);
+      doorL.position.set(-0.37, 0.34, 0.58);
+      group.add(doorL);
+      const doorR = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.68, 10), darkWoodMat);
+      doorR.position.set(0.37, 0.34, 0.58);
+      group.add(doorR);
+      const lintel = new THREE.Mesh(new THREE.TorusGeometry(0.37, 0.055, 10, 18, Math.PI), darkWoodMat);
+      lintel.position.set(0, 0.64, 0.58);
+      group.add(lintel);
+
+      // Big domed mushroom cap roof
+      const cap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.98, 28, 18, 0, Math.PI * 2, 0, Math.PI * 0.54),
+        capMat
+      );
+      cap.scale.set(1.0, 0.68, 1.0);
+      cap.position.set(0, 0.66, 0);
+      group.add(cap);
+
+      // Cream underside gills ring
+      const gills = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.66, 0.07, 26), stemMat);
+      gills.position.set(0, 0.68, 0);
+      group.add(gills);
+
+      // Playful cream spots on mushroom cap
+      const spots: Array<[number, number, number, number]> = [
+        [-0.45, 1.05, 0.42, 0.14],
+        [0.42, 1.08, 0.38, 0.12],
+        [0.02, 1.26, 0.22, 0.15],
+        [-0.52, 0.96, -0.35, 0.13],
+        [0.48, 0.98, -0.38, 0.14],
+        [0.0, 1.04, -0.58, 0.12],
+      ];
+      for (const [sx, sy, sz, sr] of spots) {
+        const spot = new THREE.Mesh(new THREE.SphereGeometry(sr, 12, 10), spotMat);
+        spot.scale.set(1, 0.42, 1);
+        spot.position.set(sx, sy, sz);
+        group.add(spot);
+      }
+      break;
+    }
+
+    case 'cedar_cabin': {
+      // Roomy 2x2 pitched-roof timber log cabin
+      addContactShadow(group, shadowTex, 1.82, 1.78, 0.48);
+      const wallHex = variant?.primaryHex ?? '#A67247';
+      const roofHex = variant?.secondaryHex ?? '#6E4A2F';
+      const cabinWallMat = new THREE.MeshStandardMaterial({ color: wallHex, roughness: 0.78 });
+      const cabinRoofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.82 });
+      const bedMat = new THREE.MeshStandardMaterial({ color: '#EFE4D0', roughness: 0.94 });
+
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.08, 1.48), darkWoodMat);
+      deck.position.set(0, 0.04, 0);
+      group.add(deck);
+
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.22, 0.09, 1.12), bedMat);
+      mattress.position.set(0, 0.11, -0.04);
+      group.add(mattress);
+
+      const backW = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.72, 0.12), cabinWallMat);
+      backW.position.set(0, 0.44, -0.66);
+      group.add(backW);
+
+      const leftW = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 1.38), cabinWallMat);
+      leftW.position.set(-0.68, 0.44, 0);
+      group.add(leftW);
+
+      const rightW = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.72, 1.38), cabinWallMat);
+      rightW.position.set(0.68, 0.44, 0);
+      group.add(rightW);
+
+      const frontL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.72, 0.12), cabinWallMat);
+      frontL.position.set(-0.56, 0.44, 0.64);
+      group.add(frontL);
+
+      const frontR = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.72, 0.12), cabinWallMat);
+      frontR.position.set(0.56, 0.44, 0.64);
+      group.add(frontR);
+
+      const roofL = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.09, 1.66), cabinRoofMat);
+      roofL.position.set(-0.44, 0.98, 0);
+      roofL.rotation.z = 0.48;
+      group.add(roofL);
+
+      const roofR = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.09, 1.66), cabinRoofMat);
+      roofR.position.set(0.44, 0.98, 0);
+      roofR.rotation.z = -0.48;
+      group.add(roofR);
+
+      const chim = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.36, 0.2), darkWoodMat);
+      chim.position.set(0.38, 1.15, -0.28);
+      group.add(chim);
+      break;
+    }
+
+    case 'canopy_bed': {
+      // Roomy 2x1 four-poster oak hamster bed with draped linen canopy
+      addContactShadow(group, shadowTex, 1.84, 0.96, 0.42);
+      const fabricHex = variant?.primaryHex ?? '#78967E';
+      const canopyHex = variant?.secondaryHex ?? '#E9DFCF';
+      const blanketMat = new THREE.MeshPhysicalMaterial({
+        color: fabricHex,
+        roughness: 0.9,
+        sheen: 0.7,
+        sheenRoughness: 0.7,
+      });
+      const canopyMat = new THREE.MeshStandardMaterial({
+        color: canopyHex,
+        roughness: 0.88,
+        side: THREE.DoubleSide,
+      });
+
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.14, 0.84), oakMat);
+      frame.position.set(0, 0.13, 0);
+      group.add(frame);
+
+      const mattress = new THREE.Mesh(new THREE.BoxGeometry(1.52, 0.12, 0.74), canopyMat);
+      mattress.position.set(0, 0.24, 0);
+      group.add(mattress);
+
+      const blanket = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.13, 0.76), blanketMat);
+      blanket.position.set(0.22, 0.245, 0);
+      group.add(blanket);
+
+      const pillow = new THREE.Mesh(new THREE.SphereGeometry(0.18, 14, 12), canopyMat);
+      pillow.scale.set(0.85, 0.48, 1.5);
+      pillow.position.set(-0.52, 0.32, 0);
+      group.add(pillow);
+
+      const postCoords: Array<[number, number]> = [
+        [-0.78, -0.38],
+        [0.78, -0.38],
+        [-0.78, 0.38],
+        [0.78, 0.38],
+      ];
+      for (const [px, pz] of postCoords) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.04, 1.05, 10), darkWoodMat);
+        post.position.set(px, 0.525, pz);
+        group.add(post);
+      }
+
+      const canopyTop = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.05, 0.84), canopyMat);
+      canopyTop.position.set(0, 1.04, 0);
+      group.add(canopyTop);
+
+      const backDrape = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.78, 0.03), blanketMat);
+      backDrape.position.set(0, 0.64, -0.39);
+      group.add(backDrape);
       break;
     }
 
@@ -673,15 +887,18 @@ export function buildFurnitureModel(
       bottle.renderOrder = 2;
       group.add(bottle);
 
-      // Inner crisp blue water column
+      // Inner crisp blue water column pivoted at its bottom (y = 0.38) so scale.y tracks tank %
       const waterMat = new THREE.MeshPhysicalMaterial({
         color: '#6BB8D9',
         roughness: 0.12,
         clearcoat: 0.9,
       });
-      const waterFill = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.28, 16), waterMat);
-      waterFill.position.set(0, 0.52, 0.04);
+      const waterGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.32, 16);
+      waterGeo.translate(0, 0.16, 0);
+      const waterFill = new THREE.Mesh(waterGeo, waterMat);
+      waterFill.position.set(0, 0.38, 0.04);
       group.add(waterFill);
+      result.waterFillMesh = waterFill;
 
       // Bottle cap & angled stainless drinking spout
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.118, 0.118, 0.05, 16), brassMat);

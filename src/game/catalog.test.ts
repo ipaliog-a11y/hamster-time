@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   CATALOG_BY_ID,
+  CATALOG_ITEMS,
   GRID_SIZE,
   calculateForageCoins,
   calculateForageMultiplier,
@@ -9,6 +10,8 @@ import {
   getItemVariant,
   getOccupiedCells,
   gridToWorldCenter,
+  lampIntensityFromStep,
+  pruneExpiredFloorFood,
 } from './catalog';
 
 describe('catalog grid & footprint helpers', () => {
@@ -46,6 +49,17 @@ describe('catalog grid & footprint helpers', () => {
     expect(getItemVariant(wheel, 'nonexistent')?.id).toBe('honey_oak');
     expect(getItemVariant(wheel, 'smoked_walnut')?.id).toBe('smoked_walnut');
   });
+
+  it('makes all shop treats free and includes roomy market beds and houses', () => {
+    const treats = CATALOG_ITEMS.filter((i) => i.category === 'treat');
+    expect(treats.length).toBeGreaterThanOrEqual(5);
+    for (const treat of treats) {
+      expect(treat.price).toBe(0);
+    }
+    for (const bedId of ['hideout_bed', 'plush_donut_bed', 'mushroom_house', 'cedar_cabin', 'canopy_bed']) {
+      expect(CATALOG_BY_ID[bedId]?.interactiveRole).toBe('bed');
+    }
+  });
 });
 
 describe('calculateWheelCoins', () => {
@@ -79,5 +93,23 @@ describe('Seed Rush forage scoring helpers', () => {
   it('scales forage coin payout with score and collected treats', () => {
     expect(calculateForageCoins(0, 0, false)).toBe(8);
     expect(calculateForageCoins(100, 6, false)).toBe(Math.round(100 * 0.42 + 6 * 1.5));
+  });
+});
+
+describe('food expiration & lamp intensity helpers', () => {
+  it('prunes ignored floor food after 2 in-game days', () => {
+    const food = [
+      { id: 'old', droppedAtDay: 1.0 },
+      { id: 'boundary', droppedAtDay: 1.5 },
+      { id: 'fresh', droppedAtDay: 2.8 },
+    ];
+    expect(pruneExpiredFloorFood(food, 3.5, 2).map((f) => f.id)).toEqual(['fresh']);
+  });
+
+  it('maps lamp intensity steps 0/1/2 cleanly', () => {
+    expect(lampIntensityFromStep(0)).toBe(0.4);
+    expect(lampIntensityFromStep(1)).toBe(0.72);
+    expect(lampIntensityFromStep(2)).toBe(1.0);
+    expect(lampIntensityFromStep(undefined)).toBe(1.0);
   });
 });
