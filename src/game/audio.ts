@@ -12,7 +12,7 @@ class CozyAudioEngine {
     this.muted = muted;
     if (muted) {
       this.stopVinylMusic();
-    } else if (this.musicWanted && this.gestureHooked) {
+    } else if (this.musicWanted && this.gestureHooked && !this.musicMuted) {
       this.startVinylMusic();
     }
   }
@@ -452,23 +452,67 @@ class CozyAudioEngine {
    * Vinyl Hi-Fi toggles it. Auto-starts on the first user gesture (browser autoplay policy).
    */
   private track: HTMLAudioElement | null = null;
+  private trackIndex = 0;
   private musicWanted = true;
+  private musicMuted =
+    typeof localStorage !== 'undefined' && localStorage.getItem('musicMuted') === '1';
   private gestureHooked = false;
+  private static readonly TRACKS = [
+    { title: 'Hamster Wheel Hop', file: 'audio/theme.m4a' },
+    { title: 'Cheeky Pouch', file: 'audio/theme2.m4a' },
+  ];
 
   private getTrack(): HTMLAudioElement {
     if (!this.track) {
-      const a = new Audio(`${import.meta.env.BASE_URL}audio/theme.m4a`);
-      a.loop = true;
+      const a = new Audio();
       a.volume = 0.35;
       a.preload = 'auto';
+      a.addEventListener('ended', () => this.nextTrack());
       this.track = a;
+      this.loadCurrent();
     }
     return this.track;
   }
 
+  private loadCurrent(): void {
+    if (!this.track) return;
+    this.track.src = `${import.meta.env.BASE_URL}${CozyAudioEngine.TRACKS[this.trackIndex].file}`;
+  }
+
+  private canPlayMusic(): boolean {
+    return !this.muted && !this.musicMuted;
+  }
+
+  public getTrackTitle(): string {
+    return CozyAudioEngine.TRACKS[this.trackIndex].title;
+  }
+
+  public nextTrack(): string {
+    this.trackIndex = (this.trackIndex + 1) % CozyAudioEngine.TRACKS.length;
+    const t = this.getTrack();
+    this.loadCurrent();
+    if (this.musicWanted && this.canPlayMusic()) t.play().catch(() => {});
+    return this.getTrackTitle();
+  }
+
+  public isMusicMuted(): boolean {
+    return this.musicMuted;
+  }
+
+  public setMusicMuted(m: boolean): void {
+    this.musicMuted = m;
+    try {
+      localStorage.setItem('musicMuted', m ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+    if (m) this.track?.pause();
+    else if (this.musicWanted && this.gestureHooked) this.startVinylMusic();
+  }
+
   public startVinylMusic(): void {
     this.musicWanted = true;
-    if (this.muted) return;
+    if (!this.canPlayMusic()) return;
     this.getTrack().play().catch(() => {});
   }
 
@@ -486,7 +530,7 @@ class CozyAudioEngine {
       this.stopVinylMusic();
       return false;
     }
-    if (this.muted) return false;
+    if (!this.canPlayMusic()) return false;
     this.startVinylMusic();
     return true;
   }
@@ -496,7 +540,7 @@ class CozyAudioEngine {
     if (this.gestureHooked || typeof window === 'undefined') return;
     this.gestureHooked = true;
     const go = () => {
-      if (this.musicWanted && !this.muted) this.startVinylMusic();
+      if (this.musicWanted && this.canPlayMusic()) this.startVinylMusic();
       if (this.isVinylPlaying()) {
         window.removeEventListener('pointerdown', go);
         window.removeEventListener('keydown', go);

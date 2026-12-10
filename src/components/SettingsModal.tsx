@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarDays, Clock, RotateCcw, Sparkles, Volume2, VolumeX, X } from 'lucide-react';
+import { CalendarDays, Clock, RotateCcw, Sparkles, Music, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
 import { DayDurationMinutes } from '../game/types';
+import { cozyAudio } from '../game/audio';
 
 interface SettingsModalProps {
   playtimeDays: number;
@@ -32,6 +33,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
 }) => {
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [musicMuted, setMusicMuted] = useState(cozyAudio.isMusicMuted());
+  const [trackTitle, setTrackTitle] = useState(cozyAudio.getTrackTitle());
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const sliderIndex = Math.max(0, SPEED_STOPS.indexOf(dayDurationMinutes));
   const currentDay = Math.floor(playtimeDays) + 1;
@@ -149,7 +152,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ) : (
                 <Volume2 className="w-3.5 h-3.5 text-[#6A5648]" aria-hidden="true" />
               )}
-              Cozy Sound Effects
+              Cozy Sound Effects (all audio)
             </span>
             <button
               type="button"
@@ -163,6 +166,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               {muted ? 'Muted' : 'On'}
             </button>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs font-semibold text-[#5C493C] flex items-center gap-1.5">
+              <Music className="w-3.5 h-3.5 text-[#6A5648]" aria-hidden="true" />
+              Music: {trackTitle}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Next track"
+                onClick={() => setTrackTitle(cozyAudio.nextTrack())}
+                className="p-1.5 rounded-lg bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]"
+              >
+                <SkipForward className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-pressed={!musicMuted}
+                onClick={() => {
+                  const next = !musicMuted;
+                  cozyAudio.setMusicMuted(next);
+                  setMusicMuted(next);
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                  !musicMuted
+                    ? 'bg-[#2C221E] text-[#FAF7F2]'
+                    : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
+                }`}
+              >
+                {musicMuted ? 'Muted' : 'On'}
+              </button>
+            </div>
           </div>
         </div>
 
