@@ -95,4 +95,17 @@ describe('storage persistence & migration', () => {
     expect(fresh.coins).toBe(120);
     expect(loadGameSave()).toEqual(createDefaultSave());
   });
+
+  it('defaults and clamps sandBathDirtiness safely on load', () => {
+    installMockStorage();
+    const save = createDefaultSave();
+    save.sandBathDirtiness = 145;
+    saveGameData(save);
+    expect(loadGameSave().sandBathDirtiness).toBe(100);
+
+    save.sandBathDirtiness = -12;
+    saveGameData(save);
+    expect(loadGameSave().sandBathDirtiness).toBe(0);
+  });
 });
+

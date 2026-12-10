@@ -1,7 +1,7 @@
 export const SLEEP_PETS_TO_WAKE = 3;
 export const TOY_TAPS_TO_PLAY = 3;
 
-export type ToyInteractiveRole = 'wheel' | 'ball' | 'seesaw' | 'tunnel';
+export type ToyInteractiveRole = 'wheel' | 'ball' | 'seesaw' | 'tunnel' | 'dig_box' | 'chew';
 
 export interface SleepPetOutcome {
   nextCount: number;
@@ -19,7 +19,14 @@ export interface ToyTapOutcome {
  * Returns true if the interactiveRole belongs to an interactive toy.
  */
 export function isToyRole(role: string | undefined): role is ToyInteractiveRole {
-  return role === 'wheel' || role === 'ball' || role === 'seesaw' || role === 'tunnel';
+  return (
+    role === 'wheel' ||
+    role === 'ball' ||
+    role === 'seesaw' ||
+    role === 'tunnel' ||
+    role === 'dig_box' ||
+    role === 'chew'
+  );
 }
 
 /**

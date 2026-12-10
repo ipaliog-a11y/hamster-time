@@ -5,6 +5,8 @@ import {
   CATALOG_BY_ID,
   GRID_SIZE,
   calculateForageMultiplier,
+  getBreedBehaviorProfile,
+  getCircadianActivityProfile,
   getItemFootprint,
   getOccupiedCells,
   gridToWorldCenter,
@@ -27,6 +29,7 @@ import {
   registerToyTap,
 } from '../game/interactions';
 import { cozyAudio } from '../game/audio';
+import { findClearAmbulanceSpot } from '../game/sickness';
 import {
   BedOverlayState,
   CameraMode,
@@ -38,11 +41,14 @@ import {
   InteractionMode,
   LightingSettings,
   PlacedItem,
+  SandBathOverlayState,
+  SicknessPhase,
   StoredHouseFood,
   TimeMode,
   WaterTankOverlayState,
   WheelOverspeedPhase,
 } from '../game/types';
+import { CuteAmbulance } from './ambulanceModel';
 import {
   FurnitureBuildResult,
   buildFurnitureModel,
@@ -89,6 +95,11 @@ export interface RoomEngineCallbacks {
   onFoodBowlEmptyClick?: () => void;
   onBedDirtinessChanged?: (dirtiness: number, cleaning: boolean) => void;
   onBedOverlay?: (overlay: BedOverlayState) => void;
+  onSandBathDirtinessChanged?: (dirtiness: number, sifting: boolean) => void;
+  onSandBathOverlay?: (overlay: SandBathOverlayState) => void;
+  onSandBathCompleted?: () => void;
+  onDigBoxTreasure?: (coins: number) => void;
+  onVinylToggled?: (playing: boolean) => void;
   onWheelOverspeedPhase?: (phase: WheelOverspeedPhase) => void;
   onWheelThrowComplete?: () => void;
   onFoodStoredInHouse?: (treatId: string) => void;
@@ -106,6 +117,7 @@ export interface RoomEngineCallbacks {
   ) => void;
   onSelectPlacedItem: (placed: PlacedItem | null) => void;
   onTimeOfDayLabel: (label: string, isNight: boolean) => void;
+  onAmbulanceDeparted?: () => void;
   onWebGLFallback?: () => void;
 }
 
@@ -258,9 +270,17 @@ export class HamsterRoomEngine {
   private bedStinkTimer = 0;
   private lastBedOverlayEmit = 0;
   private bedDirtGroup = new THREE.Group();
+  private sandBathDirtiness = 0;
+  private sandSiftSoundTimer = 0;
+  private lastSandBathOverlayEmit = 0;
+  private enrichmentSoundTimer = 0;
+  private vinylPlaying = false;
+  private vinylParticleTimer = 0;
+  private perchPoseMode: 'meerkat' | 'pancake' = 'meerkat';
+  private bedStashAlerted = false;
   private longPressTarget: {
     instanceId: string;
-    role: 'water' | 'food' | 'lamp' | 'bed';
+    role: 'water' | 'food' | 'lamp' | 'bed' | 'sand_bath';
     startedAt: number;
     fired: boolean;
   } | null = null;
@@ -283,6 +303,7 @@ export class HamsterRoomEngine {
 
   // Hamster & Autonomous AI
   private hamster!: ProceduralHamster;
+  private breedId: HamsterBreedId = 'syrian';
   private hamsterPos = new THREE.Vector3(0.4, 0, 0.5);
   private hamsterSavedFloorPos = new THREE.Vector3(0.4, 0, 0.5);
   private hamsterYaw = 0.45;
@@ -290,6 +311,10 @@ export class HamsterRoomEngine {
   private aiState:
     | 'idle'
     | 'wander'
+    | 'grooming'
+    | 'stretching'
+    | 'meerkat'
+    | 'pancake_lounge'
     | 'to_treat'
     | 'eating'
     | 'to_stash_treat'
@@ -308,15 +333,48 @@ export class HamsterRoomEngine {
     | 'playing_seesaw'
     | 'to_tunnel'
     | 'playing_tunnel'
+    | 'to_sand_bath'
+    | 'sand_bathing'
+    | 'to_dig_box'
+    | 'digging'
+    | 'to_chew'
+    | 'chewing'
+    | 'unloading_stash'
+    | 'grooving'
+    | 'to_perch'
+    | 'perching'
     | 'wheel_game'
     | 'forage_game'
-    | 'hug' = 'idle';
+    | 'hug'
+    | 'sick'
+    | 'ambulance_boarding'
+    | 'at_doctor' = 'idle';
   private aiTarget = new THREE.Vector3(0.4, 0, 0.5);
   private aiTimer = 2.0;
+
+  // Sickness & Cute Ambulance Pickup Sequence
+  private sicknessPhase: SicknessPhase = 'none';
+  private ambulance: CuteAmbulance | null = null;
+  private ambulancePhase:
+    | 'idle'
+    | 'drive_in'
+    | 'open_doors'
+    | 'hamster_walk'
+    | 'hamster_hop_in'
+    | 'close_doors'
+    | 'drive_out' = 'idle';
+  private ambulancePos = new THREE.Vector3(5.6, 0, 0.5);
+  private ambulanceYaw = -Math.PI / 2;
+  private ambulanceStopPos = new THREE.Vector3(0.8, 0, 0.5);
+  private ambulanceTimer = 0;
+  private ambulanceSirenTimer = 0;
+  private ambulanceHopStart = new THREE.Vector3();
+  private ambulanceHopEnd = new THREE.Vector3();
   private activeTreatTarget: ActiveTreat | null = null;
   private activeToyInstanceId: string | null = null;
   private sleepPetCount = 0;
   private nibbleSoundTimer = 0;
+  private groomSoundTimer = 0;
   private sleepZTimer = 0;
   private wheelClickTimer = 0;
   private currentWheelSpeed = 0;
@@ -403,6 +461,7 @@ export class HamsterRoomEngine {
   ) {
     this.container = container;
     this.callbacks = callbacks;
+    this.breedId = initialBreed;
     this.isSoftwareGl = detectSoftwareGl();
 
     try {
@@ -842,6 +901,7 @@ export class HamsterRoomEngine {
   // ==================== PUBLIC API FOR REACT ====================
 
   public setBreed(breedId: HamsterBreedId): void {
+    this.breedId = breedId;
     this.hamster?.applyBreedVisuals(breedId);
   }
 
@@ -970,6 +1030,7 @@ export class HamsterRoomEngine {
     this.pullGrabbedUv = undefined;
     this.hasHoverFurHit = false;
     this.hamster.endPullSqueeze();
+    this.hamster.resetRelaxation();
     this.controls.enabled = true;
     this.hamsterPos.copy(this.hamsterSavedFloorPos);
     this.hamsterPos.y = 0;
@@ -1043,6 +1104,9 @@ export class HamsterRoomEngine {
       }
     }
 
+    const hadExistingItems = this.placedMap.size > 0;
+    let meerkatFocus: THREE.Vector3 | null = null;
+
     for (const item of items) {
       const cat = CATALOG_BY_ID[item.itemId];
       if (!cat) continue;
@@ -1053,6 +1117,7 @@ export class HamsterRoomEngine {
       if (existing && existing.data.variantId === item.variantId) {
         const prevGridX = existing.data.gridX;
         const prevGridZ = existing.data.gridZ;
+        const prevRot = existing.data.rotation;
         existing.data = item;
         if (cat.interactiveRole !== 'ball') {
           existing.build.group.position.set(center.x, 0, center.z);
@@ -1074,6 +1139,9 @@ export class HamsterRoomEngine {
             center.z,
             item.rotation
           );
+        }
+        if (hadExistingItems && (prevGridX !== item.gridX || prevGridZ !== item.gridZ || prevRot !== item.rotation)) {
+          meerkatFocus = new THREE.Vector3(center.x, 0, center.z);
         }
       } else {
         if (existing) {
@@ -1145,11 +1213,18 @@ export class HamsterRoomEngine {
           ballVel: new THREE.Vector3(),
           lampGlow: item.lampOn ? lampIntensityFromStep(item.lampIntensityStep) : 0,
         });
+        if (hadExistingItems) {
+          meerkatFocus = new THREE.Vector3(center.x, 0, center.z);
+        }
       }
     }
     this.propAabbs = Array.from(this.placedMap.values()).map((entry) => entry.aabb);
+    if (meerkatFocus) {
+      this.triggerMeerkatAlert(meerkatFocus, 1.8);
+    }
     this.rebuildHouseStashVisuals();
     this.rebuildBedDirtVisuals();
+    this.syncSandBathMesh();
   }
 
   public setDayDurationMinutes(minutes: DayDurationMinutes): void {
@@ -1172,6 +1247,23 @@ export class HamsterRoomEngine {
     const nextBucket = Math.floor(this.bedDirtiness / 12);
     if (prevBucket !== nextBucket || this.bedDirtiness <= 0 || this.bedDirtiness >= 70) {
       this.rebuildBedDirtVisuals();
+    }
+  }
+
+  public setSandBathDirtiness(dirtiness: number): void {
+    this.sandBathDirtiness = THREE.MathUtils.clamp(dirtiness, 0, 100);
+    this.syncSandBathMesh();
+  }
+
+  private syncSandBathMesh(): void {
+    for (const obj of this.placedMap.values()) {
+      const clumps = obj.build.sandClumpsGroup;
+      if (!clumps) continue;
+      const visibleCount = Math.floor((this.sandBathDirtiness / 100) * clumps.children.length);
+      clumps.visible = visibleCount > 0;
+      clumps.children.forEach((child, idx) => {
+        child.visible = idx < visibleCount;
+      });
     }
   }
 
@@ -1382,10 +1474,15 @@ export class HamsterRoomEngine {
     if (this.aiState === 'wheel_game' || this.aiState === 'hug') return false;
     if (this.aiState === 'sleeping' || this.aiState === 'to_bed') {
       this.sleepPetCount = 0;
-      this.aiState = 'idle';
-      this.aiTimer = 1.6;
-      this.hamster.applyPetImpulse(0, 0, 0.5);
-      cozyAudio.playHappyChirp(1);
+      const wasSleeping = this.aiState === 'sleeping';
+      this.aiState = wasSleeping ? 'stretching' : 'idle';
+      this.aiTimer = wasSleeping ? 1.75 : 1.6;
+      if (wasSleeping) {
+        cozyAudio.playYawnSigh();
+      } else {
+        this.hamster.applyPetImpulse(0, 0, 0.5);
+        cozyAudio.playHappyChirp(1);
+      }
       this.callbacks.onSleepChanged(false);
       return false;
     }
@@ -1397,6 +1494,29 @@ export class HamsterRoomEngine {
       this.aiTarget.copy(this.hamsterPos);
     }
     this.aiState = 'to_bed';
+    return true;
+  }
+
+  public commandUseSandBath(instId?: string): boolean {
+    if (this.aiState === 'wheel_game' || this.aiState === 'forage_game' || this.aiState === 'hug') {
+      return false;
+    }
+    const bath =
+      (instId ? this.placedMap.get(instId) : null) ?? this.findPlacedByRole('sand_bath');
+    if (!bath) return false;
+    if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
+      this.callbacks.onSleepChanged(false);
+    }
+    if (this.aiState === 'auto_wheel') {
+      this.hamsterPos.y = 0;
+    }
+    this.activeToyInstanceId = bath.data.instanceId;
+    const p = bath.build.group.position;
+    this.aiTarget.set(p.x, 0, p.z);
+    this.aiState = 'to_sand_bath';
+    this.aiTimer = 5.0;
+    cozyAudio.playHappyChirp(1);
     return true;
   }
 
@@ -1968,6 +2088,10 @@ export class HamsterRoomEngine {
 
     const intensity = this.interactionMode === 'hug' ? 0.95 : 0.78;
     this.hamster.applyFurTouch(hit.point, _hugDragVel, hit.object, intensity, hit.uv);
+    if (this.aiState === 'hug' && movedDistSq > 0.00004) {
+      const profile = getBreedBehaviorProfile(this.breedId);
+      this.hamster.addRelaxation(0.032 * profile.pancakeRate);
+    }
 
     // Petting / hovering while sleeping must not increase happiness
     if (this.aiState === 'sleeping') {
@@ -1994,6 +2118,7 @@ export class HamsterRoomEngine {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
+    if (this.sicknessPhase !== 'none') return;
     this.isPointerDown = true;
     this.pointerDownPos.set(e.clientX, e.clientY);
     this.lastPetPos.set(e.clientX, e.clientY);
@@ -2102,7 +2227,13 @@ export class HamsterRoomEngine {
       if (itemHits.length > 0) {
         const role = itemHits[0].object.userData.interactiveRole as string;
         const instId = itemHits[0].object.userData.instanceId as string;
-        if (role === 'water' || role === 'food' || role === 'lamp' || role === 'bed') {
+        if (
+          role === 'water' ||
+          role === 'food' ||
+          role === 'lamp' ||
+          role === 'bed' ||
+          role === 'sand_bath'
+        ) {
           this.longPressTarget = {
             instanceId: instId,
             role,
@@ -2282,7 +2413,10 @@ export class HamsterRoomEngine {
         } else if (activeLongPress.role === 'food') {
           this.callbacks.onFoodBowlLevelChanged?.(Math.round(this.foodBowlLevel), false);
         } else if (activeLongPress.role === 'bed') {
+          this.bedStashAlerted = false;
           this.callbacks.onBedDirtinessChanged?.(Math.round(this.bedDirtiness), false);
+        } else if (activeLongPress.role === 'sand_bath') {
+          this.callbacks.onSandBathDirtinessChanged?.(Math.round(this.sandBathDirtiness), false);
         }
         return;
       }
@@ -2396,6 +2530,43 @@ export class HamsterRoomEngine {
         this.commandEatBowl();
       } else if (role === 'bed') {
         this.commandToggleSleep();
+      } else if (role === 'sand_bath') {
+        this.commandUseSandBath(instId);
+      } else if (role === 'music') {
+        cozyAudio.playWoodTap(1.4);
+        const nowPlaying = cozyAudio.toggleVinylMusic();
+        this.vinylPlaying = nowPlaying;
+        this.callbacks.onVinylToggled?.(nowPlaying);
+        const p = obj.build.group.position;
+        this.spawnParticles(p.x - 0.25, 0.92, p.z, 'sparkle', nowPlaying ? 5 : 2);
+        if (
+          nowPlaying &&
+          (this.aiState === 'idle' ||
+            this.aiState === 'wander' ||
+            this.aiState === 'grooming' ||
+            this.aiState === 'pancake_lounge')
+        ) {
+          this.hamster.resetRelaxation();
+          this.hamster.triggerHappyHop(0.85);
+          this.aiState = 'grooving';
+          this.aiTimer = 5.5;
+        }
+      } else if (role === 'perch') {
+        if (
+          this.aiState !== 'wheel_game' &&
+          this.aiState !== 'forage_game' &&
+          this.aiState !== 'hug' &&
+          this.aiState !== 'sleeping'
+        ) {
+          if (this.aiState === 'auto_wheel') this.hamsterPos.y = 0;
+          this.activeToyInstanceId = instId;
+          const p = obj.build.group.position;
+          this.aiTarget.set(p.x, 0, p.z);
+          this.perchPoseMode = Math.random() < 0.55 ? 'meerkat' : 'pancake';
+          this.aiState = 'to_perch';
+          this.aiTimer = 5.0;
+          cozyAudio.playHappyChirp(1);
+        }
       } else if (role === 'lamp') {
         cozyAudio.playWoodTap(1.55);
         const nextOn = !obj.data.lampOn;
@@ -2403,6 +2574,7 @@ export class HamsterRoomEngine {
         obj.data = { ...obj.data, lampOn: nextOn, lampIntensityStep: step };
         this.callbacks.onLampUpdated?.(instId, nextOn, step, false);
         this.callbacks.onClickedLamp?.();
+        this.triggerMeerkatAlert(obj.build.group.position, 1.75);
       }
     }
   };
@@ -2429,6 +2601,14 @@ export class HamsterRoomEngine {
       cozyAudio.playWoodTap(1.2);
       const p = obj.build.group.position;
       this.spawnParticles(p.x, 0.72, p.z, 'sparkle', 2);
+    } else if (role === 'dig_box') {
+      cozyAudio.playSandRoll();
+      const p = obj.build.group.position;
+      this.spawnParticles(p.x, 0.36, p.z, 'crumb', 3);
+    } else if (role === 'chew') {
+      cozyAudio.playGnawCrunch();
+      const p = obj.build.group.position;
+      this.spawnParticles(p.x, 0.44, p.z, 'sparkle', 2);
     }
 
     // If sleeping, the hamster stays asleep and does not gain happiness
@@ -2496,6 +2676,17 @@ export class HamsterRoomEngine {
       const p = obj.build.group.position;
       this.aiTarget.set(p.x, 0, p.z);
       this.aiState = 'to_tunnel';
+      this.aiTimer = 5.0;
+    } else if (role === 'dig_box') {
+      const p = obj.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z);
+      this.aiState = 'to_dig_box';
+      this.aiTimer = 5.0;
+    } else if (role === 'chew') {
+      const p = obj.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z + 0.42);
+      this.clampToRoom(this.aiTarget);
+      this.aiState = 'to_chew';
       this.aiTimer = 5.0;
     }
   }
@@ -2894,6 +3085,21 @@ export class HamsterRoomEngine {
         entry.build.wheelDrum.rotation.z -= this.wheelAngularVel * dt;
       }
 
+      if (entry.build.turntablePlatter) {
+        if (this.vinylPlaying && !cozyAudio.isVinylPlaying()) {
+          this.vinylPlaying = false;
+        }
+        if (this.vinylPlaying) {
+          entry.build.turntablePlatter.rotation.y -= dt * 3.4;
+          this.vinylParticleTimer -= dt;
+          if (this.vinylParticleTimer <= 0) {
+            this.vinylParticleTimer = 0.85;
+            const p = entry.build.group.position;
+            this.spawnParticles(p.x - 0.15, 0.94, p.z, 'sparkle', 1);
+          }
+        }
+      }
+
       if (entry.tunnelWiggle > 0.005) {
         entry.tunnelWiggle = Math.max(0, entry.tunnelWiggle - dt * 2.6);
         entry.build.group.rotation.z =
@@ -2967,15 +3173,44 @@ export class HamsterRoomEngine {
   }
 
   /**
-   * Decides the hamster's next autonomous activity based on its live needs and cozy room toys!
+   * Briefly freezes the hamster upright in an alert, curious "meerkat" posture facing a stimulus.
+   */
+  private triggerMeerkatAlert(lookAt?: THREE.Vector3, duration = 1.65): void {
+    if (
+      this.aiState !== 'idle' &&
+      this.aiState !== 'wander' &&
+      this.aiState !== 'grooming' &&
+      this.aiState !== 'pancake_lounge'
+    ) {
+      return;
+    }
+    if (lookAt) {
+      const dx = lookAt.x - this.hamsterPos.x;
+      const dz = lookAt.z - this.hamsterPos.z;
+      if (dx * dx + dz * dz > 0.01) {
+        this.hamsterYaw = Math.atan2(dx, dz);
+      }
+    }
+    this.hamster.resetRelaxation();
+    this.aiState = 'meerkat';
+    this.aiTimer = duration;
+    cozyAudio.playCuriousSqueak();
+  }
+
+  /**
+   * Decides the hamster's next autonomous activity based on its live needs, breed quirks,
+   * circadian time-of-day rhythm, and cozy room toys!
    */
   private chooseNextAutonomousActivity(): void {
     const s = this.latestStats;
     const auto = this.autoCareEnabled;
+    const breedProfile = getBreedBehaviorProfile(this.breedId);
+    const circadian = getCircadianActivityProfile(this.timeMode, this.cyclePhase);
 
-    // 1. Sleepiness check -> curl up in hideout bed naturally!
+    // 1. Sleepiness check -> curl up in hideout bed naturally (weighted by breed & morning rhythm)
     const bed = this.findPlacedByRole('bed');
-    if (bed && (s.sleepiness > (auto ? 46 : 68) || Math.random() < 0.08)) {
+    const voluntaryNapChance = 0.075 * breedProfile.napBias * circadian.napChanceScale;
+    if (bed && (s.sleepiness > (auto ? 46 : 68) || Math.random() < voluntaryNapChance)) {
       const p = bed.build.group.position;
       this.aiTarget.set(p.x, 0, p.z + 0.08);
       this.aiState = 'to_bed';
@@ -3011,13 +3246,15 @@ export class HamsterRoomEngine {
       return;
     }
 
-    // 4. Autonomous playful activities!
+    // 4. Autonomous playful & expressive activities!
     const roll = Math.random();
     const wheel = this.findPlacedByRole('wheel');
     const ball = this.findPlacedByRole('ball');
+    const activePlayBoost = breedProfile.zoomieFactor * circadian.activePlayScale;
 
-    // Hop onto the exercise wheel for a voluntary joyful jog!
-    if (wheel && s.sleepiness < 65 && roll < (auto ? 0.38 : 0.26)) {
+    // Hop onto the exercise wheel for a voluntary joyful jog (peaks at dusk/night & for Roborovskis)
+    const wheelChance = Math.min(0.48, (auto ? 0.34 : 0.24) * activePlayBoost);
+    if (wheel && s.sleepiness < 68 && roll < wheelChance) {
       const wp = wheel.build.group.position;
       this.aiTarget.set(
         THREE.MathUtils.clamp(wp.x, -2.4, 2.4),
@@ -3029,11 +3266,91 @@ export class HamsterRoomEngine {
     }
 
     // Playfully chase & nudge the rolling jingle ball
-    if (ball && roll < 0.5) {
+    const ballThreshold = wheelChance + Math.min(0.24, 0.16 * activePlayBoost);
+    if (ball && roll < ballThreshold) {
       this.aiTarget.set(ball.ballPos.x, 0, ball.ballPos.z);
       this.aiState = 'to_ball';
       this.aiTimer = 3.5;
       return;
+    }
+
+    // Autonomous sand bath roll (Roborovskis especially adore sand bathing!)
+    const sandBath = this.findPlacedByRole('sand_bath');
+    const sandBias = this.breedId === 'roborovski' ? 0.16 : 0.1;
+    if (sandBath && this.sandBathDirtiness < 85 && Math.random() < sandBias) {
+      this.activeToyInstanceId = sandBath.data.instanceId;
+      const p = sandBath.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z);
+      this.aiState = 'to_sand_bath';
+      this.aiTimer = 5.0;
+      return;
+    }
+
+    // Autonomous deep bedding dig box burrowing!
+    const digBox = this.findPlacedByRole('dig_box');
+    if (digBox && Math.random() < 0.12 * circadian.activePlayScale) {
+      this.activeToyInstanceId = digBox.data.instanceId;
+      const p = digBox.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z);
+      this.aiState = 'to_dig_box';
+      this.aiTimer = 5.0;
+      return;
+    }
+
+    // Autonomous millet & applewood gnawing!
+    const chew = this.findPlacedByRole('chew');
+    if (chew && Math.random() < 0.11) {
+      this.activeToyInstanceId = chew.data.instanceId;
+      const p = chew.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z + 0.42);
+      this.clampToRoom(this.aiTarget);
+      this.aiState = 'to_chew';
+      this.aiTimer = 5.0;
+      return;
+    }
+
+    // Groove to the vinyl turntable when lo-fi music is playing!
+    if (this.vinylPlaying && Math.random() < 0.24) {
+      this.aiState = 'grooving';
+      this.aiTimer = 4.2 + Math.random() * 2.0;
+      this.hamster.triggerHappyHop(0.75);
+      return;
+    }
+
+    // Autonomous perch on Lookout Play Loft or Lounge Sofa!
+    const perch = this.findPlacedByRole('perch');
+    if (perch && Math.random() < 0.11) {
+      this.activeToyInstanceId = perch.data.instanceId;
+      const p = perch.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z);
+      this.perchPoseMode = Math.random() < 0.55 ? 'meerkat' : 'pancake';
+      this.aiState = 'to_perch';
+      this.aiTimer = 5.0;
+      return;
+    }
+
+    // Dramatic face-wash grooming session (finishes with a full-body fur shake!)
+    const groomThreshold = ballThreshold + 0.12;
+    if (roll < groomThreshold) {
+      this.aiState = 'grooming';
+      this.aiTimer = 2.6 + Math.random() * 0.9;
+      this.groomSoundTimer = 0.2;
+      return;
+    }
+
+    // Relaxed "pancake splat" floor lounge when content & well-fed (more common in morning / Syrians)
+    const pancakeChance = 0.1 * breedProfile.pancakeRate * circadian.loungeScale;
+    if (s.happiness > 60 && s.hunger > 45 && roll < groomThreshold + pancakeChance) {
+      this.aiState = 'pancake_lounge';
+      this.aiTimer = 4.2 + Math.random() * 2.4;
+      cozyAudio.playSoftPurr();
+      return;
+    }
+
+    // Spontaneous joyful "popcorn" zoomie hop during dusk/night!
+    if (circadian.activePlayScale > 1.1 && s.happiness > 65 && Math.random() < 0.22 * breedProfile.zoomieFactor) {
+      this.hamster.triggerHappyHop(0.95);
+      cozyAudio.playHappyChirp(2);
     }
 
     // Otherwise explore the cozy room
@@ -3042,9 +3359,259 @@ export class HamsterRoomEngine {
     this.aiTimer = 4.2;
   }
 
+  public setSicknessPhase(phase: SicknessPhase): void {
+    const prev = this.sicknessPhase;
+    this.sicknessPhase = phase;
+
+    if (phase === 'sick') {
+      if (this.aiState === 'sleeping') {
+        this.callbacks.onSleepChanged(false);
+      }
+      if (this.interactionMode === 'hug') this.exitHugMode();
+      if (this.interactionMode === 'wheel_game') this.exitWheelGame();
+      if (this.interactionMode === 'forage_game') this.exitForageGame();
+      if (this.interactionMode === 'decorate') {
+        this.cancelPlacing();
+        this.setInteractionMode('care');
+      }
+      this.ambulancePhase = 'idle';
+      if (this.ambulance) this.ambulance.root.visible = false;
+      this.hamster.root.visible = true;
+      this.hamster.root.scale.setScalar(1);
+      this.hamsterPos.y = 0;
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.quaternion.setFromAxisAngle(_axis.set(0, 1, 0), this.hamsterYaw);
+      this.aiState = 'sick';
+      this.hamsterPose = 'sick';
+      return;
+    }
+
+    if (phase === 'waiting_room') {
+      this.ambulancePhase = 'idle';
+      if (this.ambulance) this.ambulance.root.visible = false;
+      this.hamster.root.visible = false;
+      this.aiState = 'at_doctor';
+      return;
+    }
+
+    if (phase === 'none') {
+      this.ambulancePhase = 'idle';
+      if (this.ambulance) this.ambulance.root.visible = false;
+      this.hamster.root.visible = true;
+      this.hamster.root.scale.setScalar(1);
+      if (prev !== 'none' || this.aiState === 'sick' || this.aiState === 'at_doctor' || this.aiState === 'ambulance_boarding') {
+        const spot = findClearAmbulanceSpot(this.propAabbs, GRID_SIZE);
+        this.hamsterPos.set(spot.x, 0, spot.z);
+        this.hamsterYaw = 0.45;
+        this.hamster.root.position.copy(this.hamsterPos);
+        this.hamster.root.quaternion.setFromAxisAngle(_axis.set(0, 1, 0), this.hamsterYaw);
+        this.aiState = 'idle';
+        this.aiTimer = 1.4;
+        this.hamsterPose = 'idle';
+        this.hamster.triggerHappyHop(1.3);
+        this.spawnParticles(this.hamsterPos.x, 0.36, this.hamsterPos.z, 'sparkle', 8);
+      }
+    }
+  }
+
+  public startAmbulancePickup(): void {
+    if (this.aiState === 'sleeping') {
+      this.callbacks.onSleepChanged(false);
+    }
+    if (this.interactionMode === 'hug') this.exitHugMode();
+    if (this.interactionMode === 'wheel_game') this.exitWheelGame();
+    if (this.interactionMode === 'forage_game') this.exitForageGame();
+    if (this.interactionMode === 'decorate') {
+      this.cancelPlacing();
+      this.setInteractionMode('care');
+    }
+
+    this.sicknessPhase = 'ambulance_pickup';
+    this.setCameraMode('room');
+
+    if (!this.ambulance) {
+      this.ambulance = new CuteAmbulance(this.shadowTex);
+      this.scene.add(this.ambulance.root);
+    }
+
+    const spot = findClearAmbulanceSpot(this.propAabbs, GRID_SIZE);
+    this.ambulanceStopPos.set(spot.x, 0, spot.z);
+    // Enter from the open right side (+X), heading toward -X
+    this.ambulancePos.set(5.6, 0, spot.z);
+    this.ambulanceYaw = -Math.PI / 2;
+    this.ambulance.root.position.copy(this.ambulancePos);
+    this.ambulance.root.rotation.set(0, this.ambulanceYaw, 0);
+    this.ambulance.root.visible = true;
+
+    this.hamster.root.visible = true;
+    this.hamster.root.scale.setScalar(1);
+    this.hamsterPos.y = 0;
+    this.aiState = 'ambulance_boarding';
+    this.ambulancePhase = 'drive_in';
+    this.ambulanceTimer = 0;
+    this.ambulanceSirenTimer = 0;
+    cozyAudio.playAmbulanceChime();
+  }
+
+  private updateAmbulanceSequence(dt: number): void {
+    if (!this.ambulance || this.ambulancePhase === 'idle') return;
+
+    this.ambulanceTimer += dt;
+    this.ambulanceSirenTimer += dt;
+
+    let forwardSpeed = 0;
+    let targetDoorOpen = 0;
+    const sirenActive =
+      this.ambulancePhase === 'drive_in' ||
+      this.ambulancePhase === 'drive_out' ||
+      this.ambulancePhase === 'open_doors';
+
+    if (this.ambulancePhase === 'drive_in') {
+      const distRemaining = this.ambulancePos.x - this.ambulanceStopPos.x;
+      if (this.ambulanceSirenTimer >= 1.15) {
+        this.ambulanceSirenTimer = 0;
+        cozyAudio.playAmbulanceChime();
+      }
+      if (distRemaining > 0.04) {
+        forwardSpeed = THREE.MathUtils.clamp(distRemaining * 1.45, 0.55, 2.75);
+        this.ambulancePos.x = Math.max(
+          this.ambulanceStopPos.x,
+          this.ambulancePos.x - forwardSpeed * dt
+        );
+      } else {
+        this.ambulancePos.x = this.ambulanceStopPos.x;
+        this.ambulancePhase = 'open_doors';
+        this.ambulanceTimer = 0;
+        cozyAudio.playWoodTap(1.1);
+      }
+    } else if (this.ambulancePhase === 'open_doors') {
+      targetDoorOpen = 1;
+      if (this.ambulanceTimer >= 0.6) {
+        this.ambulancePhase = 'hamster_walk';
+        this.ambulanceTimer = 0;
+      }
+    } else if (this.ambulancePhase === 'hamster_walk') {
+      targetDoorOpen = 1;
+      this.ambulance.getRearEntryWorldPos(_v1, 0.78);
+      const dx = _v1.x - this.hamsterPos.x;
+      const dz = _v1.z - this.hamsterPos.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist > 0.16 && this.ambulanceTimer < 4.2) {
+        const walkSpeed = 1.45;
+        const step = Math.min(dist, walkSpeed * dt);
+        this.hamsterPos.x += (dx / dist) * step;
+        this.hamsterPos.z += (dz / dist) * step;
+        const clamped = resolveCircleVsAabbs(
+          this.hamsterPos.x,
+          this.hamsterPos.z,
+          0.22,
+          this.propAabbs
+        );
+        this.hamsterPos.x = clamped.x;
+        this.hamsterPos.z = clamped.z;
+        const desiredYaw = Math.atan2(dx, dz);
+        const diff = Math.atan2(
+          Math.sin(desiredYaw - this.hamsterYaw),
+          Math.cos(desiredYaw - this.hamsterYaw)
+        );
+        this.hamsterYaw += diff * Math.min(1, dt * 8);
+        this.hamster.root.position.copy(this.hamsterPos);
+        this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+        this.hamster.update(dt, 'walk', walkSpeed, 0);
+      } else {
+        this.ambulanceHopStart.copy(this.hamsterPos);
+        this.ambulance.getCabinWorldPos(this.ambulanceHopEnd);
+        this.ambulancePhase = 'hamster_hop_in';
+        this.ambulanceTimer = 0;
+        cozyAudio.playTossPop();
+      }
+    } else if (this.ambulancePhase === 'hamster_hop_in') {
+      targetDoorOpen = 1;
+      const duration = 0.55;
+      const t = Math.min(1, this.ambulanceTimer / duration);
+      const ease = 1 - Math.pow(1 - t, 2);
+      this.hamsterPos.lerpVectors(this.ambulanceHopStart, this.ambulanceHopEnd, ease);
+      this.hamsterPos.y += Math.sin(t * Math.PI) * 0.34;
+      const scale = 1 - t * 0.25;
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.scale.setScalar(scale);
+      this.hamster.update(dt, 'walk', 1.1, 0);
+
+      if (t >= 1) {
+        this.hamster.root.visible = false;
+        this.hamster.root.scale.setScalar(1);
+        this.ambulancePhase = 'close_doors';
+        this.ambulanceTimer = 0;
+        cozyAudio.playWoodTap(0.95);
+      }
+    } else if (this.ambulancePhase === 'close_doors') {
+      targetDoorOpen = 0;
+      if (this.ambulanceTimer >= 0.55) {
+        this.ambulancePhase = 'drive_out';
+        this.ambulanceTimer = 0;
+        this.ambulanceSirenTimer = 0;
+        cozyAudio.playAmbulanceChime();
+      }
+    } else if (this.ambulancePhase === 'drive_out') {
+      targetDoorOpen = 0;
+      if (this.ambulanceSirenTimer >= 1.05) {
+        this.ambulanceSirenTimer = 0;
+        cozyAudio.playAmbulanceChime();
+      }
+      // Smoothly turn left from -X (-PI/2) toward +Z (0) and drive cleanly out the open front edge
+      const targetYaw = 0;
+      this.ambulanceYaw = THREE.MathUtils.damp(this.ambulanceYaw, targetYaw, 3.2, dt);
+      forwardSpeed = THREE.MathUtils.clamp(0.75 + this.ambulanceTimer * 2.1, 0.75, 2.95);
+      this.ambulancePos.x += Math.sin(this.ambulanceYaw) * forwardSpeed * dt;
+      this.ambulancePos.z += Math.cos(this.ambulanceYaw) * forwardSpeed * dt;
+
+      if (this.ambulancePos.z > 5.4 || this.ambulancePos.x > 5.8 || this.ambulanceTimer > 4.2) {
+        this.ambulance.root.visible = false;
+        this.ambulancePhase = 'idle';
+        this.aiState = 'at_doctor';
+        this.callbacks.onAmbulanceDeparted?.();
+        return;
+      }
+    }
+
+    this.ambulance.root.position.copy(this.ambulancePos);
+    this.ambulance.root.rotation.set(0, this.ambulanceYaw, 0);
+    this.ambulance.update(dt, forwardSpeed, targetDoorOpen, sirenActive);
+  }
+
   private updateHamsterAI(dt: number): void {
     if (this.petSoundCooldown > 0) this.petSoundCooldown -= dt;
     let moveSpeed = 0;
+
+    if (this.aiState === 'at_doctor') {
+      this.hamster.root.visible = false;
+      return;
+    }
+
+    if (this.aiState === 'ambulance_boarding') {
+      if (
+        this.ambulancePhase === 'drive_in' ||
+        this.ambulancePhase === 'open_doors'
+      ) {
+        // Watch the arriving ambulance while shivering slightly
+        this.hamsterPos.y = 0;
+        this.hamster.root.position.copy(this.hamsterPos);
+        this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+        this.hamsterPose = 'sick';
+        this.hamster.update(dt, 'sick', 0, 0);
+      }
+      return;
+    }
+
+    if (this.aiState === 'sick') {
+      this.hamsterPos.y = 0;
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+      this.hamsterPose = 'sick';
+      this.hamster.update(dt, 'sick', 0, 0);
+      return;
+    }
 
     // Close-Up Hug Mode: smoothly lift hamster into the cozy center stage
     if (this.aiState === 'hug') {
@@ -3302,7 +3869,7 @@ export class HamsterRoomEngine {
         this.disposeObject3D(this.activeTreatTarget.mesh);
         this.activeTreats = this.activeTreats.filter((t) => t.id !== this.activeTreatTarget!.id);
         this.activeTreatTarget = null;
-        this.hamster.triggerCheekPuff(0.95);
+        this.hamster.triggerCheekPuff(0.98, (Math.random() - 0.5) * 0.9);
         cozyAudio.playWoodTap(1.3);
         const bed = this.findPlacedByRole('bed');
         if (bed) {
@@ -3322,6 +3889,22 @@ export class HamsterRoomEngine {
       moveSpeed = 1.4;
       this.hamsterPose = 'walk';
       if (reached) {
+        this.aiState = 'unloading_stash';
+        this.aiTimer = 1.1;
+        this.groomSoundTimer = 0.15;
+        this.hamster.triggerCheekPuff(0.45);
+      }
+    } else if (this.aiState === 'unloading_stash') {
+      // Paw-pushing cheek unload animation into the hideout stash
+      this.hamsterPose = 'groom';
+      this.aiTimer -= dt;
+      this.groomSoundTimer -= dt;
+      if (this.groomSoundTimer <= 0) {
+        this.groomSoundTimer = 0.35;
+        cozyAudio.playGroomRustle();
+        this.hamster.triggerCheekPuff(Math.max(0, this.aiTimer * 0.6));
+      }
+      if (this.aiTimer <= 0) {
         const storedId = this.carryingStashTreatId ?? 'sunflower_seed';
         this.carryingStashTreatId = null;
         this.hamster.triggerCheekPuff(0);
@@ -3471,12 +4054,12 @@ export class HamsterRoomEngine {
         this.sleepZTimer = 1.35;
         this.spawnParticles(this.hamsterPos.x, 0.45, this.hamsterPos.z, 'zzz', 1);
       }
-      // Wake up autonomously once well-rested!
+      // Wake up autonomously once well-rested with a cozy stretch & yawn!
       if (this.latestStats.sleepiness < 14 && this.aiTimer <= 0) {
         this.sleepPetCount = 0;
-        this.aiState = 'idle';
-        this.aiTimer = 2.0;
-        this.hamster.applyPetImpulse(0, 0, 0.5);
+        this.aiState = 'stretching';
+        this.aiTimer = 1.75;
+        cozyAudio.playYawnSigh();
         this.callbacks.onSleepChanged(false);
       }
     } else if (this.aiState === 'to_wheel') {
@@ -3647,20 +4230,306 @@ export class HamsterRoomEngine {
         const tp = tunnel.build.group.position;
         const rotY = tunnel.build.group.rotation.y;
         const isBridge = tunnel.data.itemId === 'climbing_bridge';
-        const pass = Math.sin(this.clock.elapsedTime * 3.4) * 0.55;
-        const archY = isBridge ? Math.max(0, Math.cos(pass * 2.2) * 0.28) : 0.02;
-        this.hamsterPos.set(
-          tp.x + Math.cos(rotY) * pass,
-          archY,
-          tp.z - Math.sin(rotY) * pass
-        );
-        this.hamsterYaw = rotY + (Math.cos(this.clock.elapsedTime * 3.4) >= 0 ? Math.PI / 2 : -Math.PI / 2);
+        const isCorkPeeking =
+          tunnel.data.itemId === 'cork_tunnel' && this.aiTimer > 1.05 && this.aiTimer < 2.05;
+        if (isCorkPeeking) {
+          this.hamsterPos.set(tp.x, 0.24, tp.z);
+          this.hamsterPose = 'meerkat';
+          moveSpeed = 0;
+        } else {
+          const pass = Math.sin(this.clock.elapsedTime * 3.4) * 0.55;
+          const archY = isBridge ? Math.max(0, Math.cos(pass * 2.2) * 0.28) : 0.02;
+          this.hamsterPos.set(
+            tp.x + Math.cos(rotY) * pass,
+            archY,
+            tp.z - Math.sin(rotY) * pass
+          );
+          this.hamsterYaw = rotY + (Math.cos(this.clock.elapsedTime * 3.4) >= 0 ? Math.PI / 2 : -Math.PI / 2);
+          this.hamsterPose = 'walk';
+          moveSpeed = 1.45;
+        }
+      }
+    } else if (this.aiState === 'to_sand_bath') {
+      const bath =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('sand_bath');
+      this.aiTimer -= dt;
+      if (!bath || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const bp = bath.build.group.position;
+        this.aiTarget.set(bp.x, 0, bp.z);
+        const reached = this.steerTowardTarget(dt, 1.65, bath.data.instanceId);
+        moveSpeed = 1.35;
         this.hamsterPose = 'walk';
-        moveSpeed = 1.45;
+        if (reached || Math.hypot(this.hamsterPos.x - bp.x, this.hamsterPos.z - bp.z) < 0.45) {
+          this.activeToyInstanceId = bath.data.instanceId;
+          this.aiState = 'sand_bathing';
+          this.aiTimer = 3.2;
+          this.enrichmentSoundTimer = 0.1;
+          this.hamsterPos.set(bp.x, 0.18, bp.z);
+          cozyAudio.playSandRoll();
+        }
+      }
+    } else if (this.aiState === 'sand_bathing') {
+      const bath =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('sand_bath');
+      this.aiTimer -= dt;
+      this.enrichmentSoundTimer -= dt;
+      if (!bath || this.aiTimer <= 0) {
+        this.hamsterPos.y = 0;
+        if (bath) {
+          const bp = bath.build.group.position;
+          this.hamsterPos.set(
+            THREE.MathUtils.clamp(bp.x, -2.35, 2.35),
+            0,
+            THREE.MathUtils.clamp(bp.z + 0.62, -2.35, 2.35)
+          );
+          this.sandBathDirtiness = Math.min(100, this.sandBathDirtiness + 18);
+          this.syncSandBathMesh();
+          this.callbacks.onSandBathDirtinessChanged?.(Math.round(this.sandBathDirtiness), false);
+          this.callbacks.onSandBathCompleted?.();
+        }
+        this.hamster.triggerFullFurRuffle();
+        this.hamster.triggerHappyHop(0.8);
+        cozyAudio.playHappyChirp(2);
+        this.spawnParticles(this.hamsterPos.x, 0.42, this.hamsterPos.z, 'sparkle', 4);
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 2.0;
+      } else {
+        const bp = bath.build.group.position;
+        this.hamsterPos.set(bp.x, 0.18, bp.z);
+        this.hamsterPose = 'sand_roll';
+        if (this.enrichmentSoundTimer <= 0) {
+          this.enrichmentSoundTimer = 0.45;
+          cozyAudio.playSandRoll();
+          this.spawnParticles(bp.x, 0.28, bp.z, 'crumb', 3);
+        }
+      }
+    } else if (this.aiState === 'to_dig_box') {
+      const box =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('dig_box');
+      this.aiTimer -= dt;
+      if (!box || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const dp = box.build.group.position;
+        this.aiTarget.set(dp.x, 0, dp.z);
+        const reached = this.steerTowardTarget(dt, 1.65, box.data.instanceId);
+        moveSpeed = 1.35;
+        this.hamsterPose = 'walk';
+        if (reached || Math.hypot(this.hamsterPos.x - dp.x, this.hamsterPos.z - dp.z) < 0.55) {
+          this.activeToyInstanceId = box.data.instanceId;
+          this.aiState = 'digging';
+          this.aiTimer = 3.8;
+          this.enrichmentSoundTimer = 0.1;
+          this.hamsterPos.set(dp.x, 0.22, dp.z);
+          this.callbacks.onToyPlayed?.(box.data.itemId, 'dig_box');
+        }
+      }
+    } else if (this.aiState === 'digging') {
+      const box =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('dig_box');
+      this.aiTimer -= dt;
+      this.enrichmentSoundTimer -= dt;
+      if (!box || this.aiTimer <= 0) {
+        if (box) {
+          const dp = box.build.group.position;
+          this.hamsterPos.set(
+            THREE.MathUtils.clamp(dp.x, -2.35, 2.35),
+            0,
+            THREE.MathUtils.clamp(dp.z + 0.68, -2.35, 2.35)
+          );
+          if (Math.random() < 0.45) {
+            cozyAudio.playCoinChime(false);
+            this.spawnParticles(dp.x, 0.55, dp.z, 'sparkle', 5);
+            this.callbacks.onDigBoxTreasure?.(4);
+          } else {
+            cozyAudio.playHappyChirp(1);
+          }
+        }
+        this.hamsterPos.y = 0;
+        this.hamster.triggerHappyHop(0.75);
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 2.0;
+      } else {
+        const dp = box.build.group.position;
+        // Alternate between furious burrowing dig and a cute periscope Meerkat peek!
+        const isPeeking = this.aiTimer < 1.35 && this.aiTimer > 0.35;
+        this.hamsterPos.set(
+          dp.x + Math.sin(this.clock.elapsedTime * 1.4) * 0.22,
+          isPeeking ? 0.26 : 0.16,
+          dp.z
+        );
+        this.hamsterPose = isPeeking ? 'meerkat' : 'dig';
+        if (!isPeeking && this.enrichmentSoundTimer <= 0) {
+          this.enrichmentSoundTimer = 0.32;
+          cozyAudio.playSandRoll();
+          this.spawnParticles(this.hamsterPos.x, 0.34, this.hamsterPos.z, 'crumb', 3);
+        }
+      }
+    } else if (this.aiState === 'to_chew') {
+      const chew =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('chew');
+      this.aiTimer -= dt;
+      if (!chew || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const cp = chew.build.group.position;
+        this.aiTarget.set(cp.x, 0, cp.z + 0.42);
+        this.clampToRoom(this.aiTarget);
+        const reached = this.steerTowardTarget(dt, 1.5, chew.data.instanceId);
+        moveSpeed = 1.2;
+        this.hamsterPose = 'walk';
+        if (reached || Math.hypot(this.hamsterPos.x - cp.x, this.hamsterPos.z - cp.z) < 0.56) {
+          this.activeToyInstanceId = chew.data.instanceId;
+          this.hamsterYaw = Math.atan2(cp.x - this.hamsterPos.x, cp.z - this.hamsterPos.z);
+          this.aiState = 'chewing';
+          this.aiTimer = 3.0;
+          this.enrichmentSoundTimer = 0.12;
+          this.callbacks.onToyPlayed?.(chew.data.itemId, 'chew');
+        }
+      }
+    } else if (this.aiState === 'chewing') {
+      const chew =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('chew');
+      this.aiTimer -= dt;
+      this.enrichmentSoundTimer -= dt;
+      if (!chew || this.aiTimer <= 0) {
+        if (chew?.build.chewSpraysGroup) {
+          chew.build.chewSpraysGroup.rotation.z = 0;
+        }
+        this.hamster.triggerHappyHop(0.65);
+        cozyAudio.playHappyChirp(2);
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        this.hamsterPose = 'eat';
+        if (chew.build.chewSpraysGroup) {
+          chew.build.chewSpraysGroup.rotation.z = Math.sin(this.clock.elapsedTime * 18) * 0.08;
+        }
+        if (this.enrichmentSoundTimer <= 0) {
+          this.enrichmentSoundTimer = 0.28;
+          cozyAudio.playGnawCrunch();
+          const cp = chew.build.group.position;
+          this.spawnParticles(cp.x, 0.42, cp.z, 'crumb', 2);
+        }
+      }
+    } else if (this.aiState === 'grooving') {
+      this.hamsterPose = 'groove';
+      this.aiTimer -= dt;
+      if (!this.vinylPlaying || this.aiTimer <= 0) {
+        this.aiState = 'idle';
+        this.aiTimer = 1.6;
+      }
+    } else if (this.aiState === 'to_perch') {
+      const perch =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('perch');
+      this.aiTimer -= dt;
+      if (!perch || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const pp = perch.build.group.position;
+        this.aiTarget.set(pp.x, 0, pp.z);
+        const reached = this.steerTowardTarget(dt, 1.55, perch.data.instanceId);
+        moveSpeed = 1.25;
+        this.hamsterPose = 'walk';
+        if (reached || Math.hypot(this.hamsterPos.x - pp.x, this.hamsterPos.z - pp.z) < 0.62) {
+          this.activeToyInstanceId = perch.data.instanceId;
+          const perchY = perch.data.itemId === 'wooden_loft' ? 0.62 : 0.36;
+          this.hamsterPos.set(pp.x, perchY, pp.z);
+          this.hamsterYaw = perch.build.group.rotation.y;
+          this.hamster.triggerHappyHop(0.7);
+          this.aiState = 'perching';
+          this.aiTimer = 4.2 + Math.random() * 2.0;
+          cozyAudio.playHappyChirp(2);
+          this.spawnParticles(pp.x, perchY + 0.35, pp.z, 'sparkle', 3);
+        }
+      }
+    } else if (this.aiState === 'perching') {
+      const perch =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('perch');
+      this.aiTimer -= dt;
+      if (!perch || this.aiTimer <= 0) {
+        if (perch) {
+          const pp = perch.build.group.position;
+          this.hamsterPos.set(
+            THREE.MathUtils.clamp(pp.x, -2.35, 2.35),
+            0,
+            THREE.MathUtils.clamp(pp.z + 0.68, -2.35, 2.35)
+          );
+        }
+        this.hamsterPos.y = 0;
+        this.hamster.resetRelaxation();
+        this.hamster.triggerHappyHop(0.65);
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const pp = perch.build.group.position;
+        const perchY = perch.data.itemId === 'wooden_loft' ? 0.62 : 0.36;
+        this.hamsterPos.set(pp.x, perchY, pp.z);
+        this.hamsterPose = this.perchPoseMode;
+      }
+    } else if (this.aiState === 'grooming') {
+      this.hamsterPose = 'groom';
+      this.aiTimer -= dt;
+      this.groomSoundTimer -= dt;
+      if (this.groomSoundTimer <= 0) {
+        this.groomSoundTimer = 0.65;
+        cozyAudio.playGroomRustle();
+      }
+      if (this.aiTimer <= 0) {
+        this.hamster.triggerFullFurRuffle();
+        this.spawnParticles(this.hamsterPos.x, 0.36, this.hamsterPos.z, 'sparkle', 2);
+        this.aiState = 'idle';
+        this.aiTimer = 1.6 + Math.random() * 1.4;
+      }
+    } else if (this.aiState === 'stretching') {
+      this.hamsterPose = 'stretch_yawn';
+      this.aiTimer -= dt;
+      if (this.aiTimer <= 0) {
+        this.hamster.applyPetImpulse(0, 0, 0.4);
+        this.aiState = 'idle';
+        this.aiTimer = 1.4;
+      }
+    } else if (this.aiState === 'meerkat') {
+      this.hamsterPose = 'meerkat';
+      this.aiTimer -= dt;
+      if (this.aiTimer <= 0) {
+        this.aiState = 'idle';
+        this.aiTimer = 1.2 + Math.random() * 1.0;
+      }
+    } else if (this.aiState === 'pancake_lounge') {
+      this.hamsterPose = 'pancake';
+      this.aiTimer -= dt;
+      if (this.aiTimer <= 0) {
+        this.hamster.resetRelaxation();
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
       }
     } else if (this.aiState === 'wander') {
-      const reached = this.steerTowardTarget(dt, 1.15);
-      moveSpeed = 1.0;
+      const breedSpeed = getBreedBehaviorProfile(this.breedId).speedMultiplier;
+      const reached = this.steerTowardTarget(dt, 1.15 * breedSpeed);
+      moveSpeed = 1.0 * breedSpeed;
       this.hamsterPose = 'walk';
       this.aiTimer -= dt;
       if (reached || this.aiTimer <= 0) {
@@ -3826,6 +4695,13 @@ export class HamsterRoomEngine {
         this.callbacks.onFoodBowlLevelChanged?.(Math.round(this.foodBowlLevel), true);
       }
     } else if (lp.role === 'bed' && heldMs >= 260) {
+      if (!lp.fired && this.storedHouseFood.length > 0 && !this.bedStashAlerted) {
+        const bed = this.findPlacedByRole('bed');
+        if (bed) {
+          this.bedStashAlerted = true;
+          this.triggerMeerkatAlert(bed.build.group.position, 2.1);
+        }
+      }
       lp.fired = true;
       if (this.bedDirtiness > 0) {
         const prevBucket = Math.floor(this.bedDirtiness / 12);
@@ -3848,6 +4724,26 @@ export class HamsterRoomEngine {
           cozyAudio.playHappyChirp(2);
         }
         this.callbacks.onBedDirtinessChanged?.(Math.round(this.bedDirtiness), true);
+      }
+    } else if (lp.role === 'sand_bath' && heldMs >= 260) {
+      lp.fired = true;
+      if (this.sandBathDirtiness > 0) {
+        this.sandBathDirtiness = Math.max(0, this.sandBathDirtiness - 60 * dt);
+        this.syncSandBathMesh();
+        this.sandSiftSoundTimer -= dt;
+        if (this.sandSiftSoundTimer <= 0) {
+          this.sandSiftSoundTimer = 0.22;
+          cozyAudio.playSandRoll();
+          const bath = this.findPlacedByRole('sand_bath');
+          if (bath) {
+            const p = bath.build.group.position;
+            this.spawnParticles(p.x, 0.34, p.z, 'sparkle', 3);
+          }
+        }
+        if (this.sandBathDirtiness <= 0) {
+          cozyAudio.playHappyChirp(2);
+        }
+        this.callbacks.onSandBathDirtinessChanged?.(Math.round(this.sandBathDirtiness), true);
       }
     } else if (lp.role === 'lamp' && heldMs >= 420 && !lp.fired) {
       lp.fired = true;
@@ -3988,6 +4884,48 @@ export class HamsterRoomEngine {
     });
   }
 
+  private emitSandBathOverlay(): void {
+    if (!this.callbacks.onSandBathOverlay) return;
+    const now = performance.now();
+    if (now - this.lastSandBathOverlayEmit < 65) return;
+    this.lastSandBathOverlayEmit = now;
+
+    const bath = this.findPlacedByRole('sand_bath');
+    const sifting = Boolean(this.longPressTarget?.role === 'sand_bath' && this.longPressTarget.fired);
+    if (
+      !bath ||
+      this.interactionMode === 'hug' ||
+      this.interactionMode === 'wheel_game' ||
+      (this.sandBathDirtiness < 20 && !sifting)
+    ) {
+      this.callbacks.onSandBathOverlay({
+        visible: false,
+        x: 0,
+        y: 0,
+        dirtiness: Math.round(this.sandBathDirtiness),
+        sifting: false,
+      });
+      return;
+    }
+
+    const p = bath.build.group.position;
+    _v1.set(p.x + 0.36, 0.42, p.z + 0.06);
+    _v1.project(this.camera);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const sx = (_v1.x * 0.5 + 0.5) * w;
+    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
+
+    this.callbacks.onSandBathOverlay({
+      visible,
+      x: sx,
+      y: sy,
+      dirtiness: Math.round(this.sandBathDirtiness),
+      sifting,
+    });
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
     const dt = Math.min(this.clock.getDelta(), 0.08);
@@ -3996,6 +4934,7 @@ export class HamsterRoomEngine {
     this.updateDayNightCycle(dt);
     this.updatePhysicsTreats(dt);
     this.updateInteractiveToys(dt);
+    this.updateAmbulanceSequence(dt);
     this.updateHamsterAI(dt);
     this.updateBedDirtParticles(dt);
     this.updateParticles(dt);
@@ -4003,6 +4942,7 @@ export class HamsterRoomEngine {
     this.emitWaterTankOverlay();
     this.emitFoodBowlOverlay();
     this.emitBedOverlay();
+    this.emitSandBathOverlay();
 
     this.renderer.render(this.scene, this.camera);
 
@@ -4057,6 +4997,7 @@ export class HamsterRoomEngine {
 
   public dispose(): void {
     this.disposed = true;
+    cozyAudio.stopVinylMusic();
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
 
@@ -4071,6 +5012,10 @@ export class HamsterRoomEngine {
 
     this.controls?.dispose();
     this.hamster?.dispose();
+    if (this.ambulance) {
+      this.disposeObject3D(this.ambulance.root);
+      this.ambulance = null;
+    }
     this.currentWallpaperTex?.dispose();
     this.currentFloorMap?.dispose();
     this.currentFloorBump?.dispose();

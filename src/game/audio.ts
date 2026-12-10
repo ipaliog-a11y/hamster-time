@@ -7,9 +7,14 @@ class CozyAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private lastChirpTime = 0;
+  private vinylTimer: ReturnType<typeof setInterval> | null = null;
+  private vinylStep = 0;
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) {
+      this.stopVinylMusic();
+    }
   }
 
   public isMuted(): boolean {
@@ -242,6 +247,281 @@ class CozyAudioEngine {
     gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + 0.4);
+  }
+
+  /**
+   * Soft, cute two-tone miniature ambulance chime (wee-woo).
+   */
+  public playAmbulanceChime(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const tones = [
+      { freq: 660, start: 0, dur: 0.2 },
+      { freq: 520, start: 0.22, dur: 0.22 },
+    ];
+    for (const t of tones) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(t.freq, now + t.start);
+      gain.gain.setValueAtTime(0.0001, now + t.start);
+      gain.gain.linearRampToValueAtTime(0.06, now + t.start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + t.start + t.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + t.start);
+      osc.stop(now + t.start + t.dur + 0.02);
+    }
+  }
+
+  /**
+   * Soft worried whimper when the hamster gets sick.
+   */
+  public playSickWhimper(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(680, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.28);
+    osc.frequency.exponentialRampToValueAtTime(350, now + 0.46);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.5);
+  }
+
+  /**
+   * Soft feathery brush rustle during face-wash grooming.
+   */
+  public playGroomRustle(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const bufferSize = Math.floor(ctx.sampleRate * 0.09);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 3100 + Math.random() * 600;
+    filter.Q.value = 1.6;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.032, now);
+    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.09);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
+  /**
+   * Cozy rising-then-falling wake-up yawn & stretch sigh.
+   */
+  public playYawnSigh(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.22);
+    osc.frequency.exponentialRampToValueAtTime(290, now + 0.52);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.12);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.54);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.56);
+  }
+
+  /**
+   * Short inquisitive upward squeak when freezing in Meerkat alert pose.
+   */
+  public playCuriousSqueak(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    if (now - this.lastChirpTime < 0.16) return;
+    this.lastChirpTime = now;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1080, now);
+    osc.frequency.exponentialRampToValueAtTime(1640, now + 0.075);
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.075, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.09);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  /**
+   * Fine grainy sand swish when rolling in or sifting the sand bath.
+   */
+  public playSandRoll(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const bufferSize = Math.floor(ctx.sampleRate * 0.16);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.sin((i / bufferSize) * Math.PI);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2400, now);
+    filter.frequency.linearRampToValueAtTime(3800, now + 0.15);
+    filter.Q.value = 1.1;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.055, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
+  /**
+   * Crisp woody gnawing crackle for applewood twigs and millet sprays.
+   */
+  public playGnawCrunch(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const bufferSize = Math.floor(ctx.sampleRate * 0.045);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const env = Math.pow(1 - i / bufferSize, 1.5);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 1350 + Math.random() * 550;
+    band.Q.value = 3.2;
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+    src.connect(band);
+    band.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+  }
+
+  /**
+   * Starts a gentle procedural lo-fi Rhodes/music-box pentatonic loop for the Vinyl Hi-Fi console.
+   */
+  public startVinylMusic(): void {
+    if (this.vinylTimer !== null || this.muted) return;
+    // Warm Cmaj9 / Fmaj7 cozy pentatonic motif (Hz)
+    const melody = [523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 440.0, 523.25];
+    const bass = [130.81, 130.81, 174.61, 174.61, 146.83, 146.83, 196.0, 130.81];
+
+    const playBeat = () => {
+      const ctx = this.ensureContext();
+      if (!ctx || this.muted) {
+        this.stopVinylMusic();
+        return;
+      }
+      const now = ctx.currentTime;
+      const idx = this.vinylStep % melody.length;
+      this.vinylStep += 1;
+
+      // Soft warm chime note
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(melody[idx], now);
+      filter.type = 'lowpass';
+      filter.frequency.value = 1400;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.036, now + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.55);
+
+      // Gentle bass pulse every 2nd beat
+      if (idx % 2 === 0) {
+        const bOsc = ctx.createOscillator();
+        const bGain = ctx.createGain();
+        bOsc.type = 'sine';
+        bOsc.frequency.setValueAtTime(bass[idx], now);
+        bGain.gain.setValueAtTime(0.0001, now);
+        bGain.gain.linearRampToValueAtTime(0.028, now + 0.05);
+        bGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+        bOsc.connect(bGain);
+        bGain.connect(ctx.destination);
+        bOsc.start(now);
+        bOsc.stop(now + 0.75);
+      }
+    };
+
+    playBeat();
+    this.vinylTimer = setInterval(playBeat, 620);
+  }
+
+  public stopVinylMusic(): void {
+    if (this.vinylTimer !== null) {
+      clearInterval(this.vinylTimer);
+      this.vinylTimer = null;
+    }
+  }
+
+  public isVinylPlaying(): boolean {
+    return this.vinylTimer !== null;
+  }
+
+  public toggleVinylMusic(): boolean {
+    if (this.vinylTimer !== null) {
+      this.stopVinylMusic();
+      return false;
+    }
+    if (this.muted) return false;
+    this.startVinylMusic();
+    return true;
   }
 }
 

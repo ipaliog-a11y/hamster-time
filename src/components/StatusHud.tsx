@@ -1,6 +1,7 @@
 import React from 'react';
 import { Coins, Droplets, Heart, Moon, Settings, Utensils } from 'lucide-react';
-import { HamsterStats } from '../game/types';
+import { SICKNESS_NEGLECT_DAYS } from '../game/sickness';
+import { HamsterStats, NeglectZeroDays } from '../game/types';
 
 interface StatusHudProps {
   coins: number;
@@ -8,6 +9,7 @@ interface StatusHudProps {
   isSleeping: boolean;
   autoCare: boolean;
   playtimeDays: number;
+  neglectZeroDays?: NeglectZeroDays;
   onOpenSettings: () => void;
 }
 
@@ -70,9 +72,22 @@ export const StatusHud: React.FC<StatusHudProps> = ({
   isSleeping,
   autoCare,
   playtimeDays,
+  neglectZeroDays,
   onOpenSettings,
 }) => {
   const dayNumber = Math.floor(playtimeDays) + 1;
+  const worstNeglect = neglectZeroDays
+    ? (
+        [
+          { label: 'Hunger', days: neglectZeroDays.hunger },
+          { label: 'Thirst', days: neglectZeroDays.thirst },
+          { label: 'Happiness', days: neglectZeroDays.happiness },
+        ] as const
+      ).reduce((best, cur) => (cur.days > best.days ? cur : best), {
+        label: '',
+        days: 0,
+      })
+    : { label: '', days: 0 };
 
   return (
     <div className="fixed top-2.5 sm:top-4 inset-x-2.5 sm:inset-x-4 z-20 pointer-events-none flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
@@ -147,6 +162,13 @@ export const StatusHud: React.FC<StatusHudProps> = ({
             urgent={stats.sleepiness > 75 && !isSleeping}
           />
         </div>
+        {worstNeglect.days > 0 && (
+          <div className="inline-flex w-fit items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF0EE]/95 border border-[#E2A8A3] text-[11px] font-semibold text-[#A83832] shadow-sm">
+            <span>
+              {worstNeglect.label} at 0% · {worstNeglect.days.toFixed(1)}/{SICKNESS_NEGLECT_DAYS}d before sickness
+            </span>
+          </div>
+        )}
         {autoCare && (
           <div className="hidden sm:block text-[11px] font-semibold text-[#2F6842] drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]">
             Auto Care active · No coins earned

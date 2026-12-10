@@ -10,6 +10,8 @@ import {
   calculateForageMultiplier,
   calculateTickHappinessDelta,
   calculateWheelCoins,
+  getBreedBehaviorProfile,
+  getCircadianActivityProfile,
   getItemFootprint,
   getItemVariant,
   getOccupiedCells,
@@ -186,4 +188,60 @@ describe('dirty bed sleep happiness penalty', () => {
     expect(calculateTickHappinessDelta(true, false, 95)).toBeLessThan(0);
   });
 });
+
+describe('breed behavior profiles & circadian activity rhythm', () => {
+  it('gives each breed distinct personality weights', () => {
+    const syrian = getBreedBehaviorProfile('syrian');
+    const winterWhite = getBreedBehaviorProfile('winter_white');
+    const robo = getBreedBehaviorProfile('roborovski');
+
+    expect(syrian.pancakeRate).toBeGreaterThan(robo.pancakeRate);
+    expect(winterWhite.napBias).toBeGreaterThan(robo.napBias);
+    expect(robo.zoomieFactor).toBeGreaterThan(syrian.zoomieFactor);
+    expect(robo.speedMultiplier).toBeGreaterThan(winterWhite.speedMultiplier);
+  });
+
+  it('shifts activity from cozy naps in morning to energetic play at dusk and night', () => {
+    const morning = getCircadianActivityProfile('morning');
+    const dusk = getCircadianActivityProfile('dusk');
+    const night = getCircadianActivityProfile('night');
+
+    expect(morning.napChanceScale).toBeGreaterThan(night.napChanceScale);
+    expect(morning.loungeScale).toBeGreaterThan(night.loungeScale);
+    expect(night.activePlayScale).toBeGreaterThan(morning.activePlayScale);
+    expect(dusk.activePlayScale).toBeGreaterThan(morning.activePlayScale);
+
+    expect(getCircadianActivityProfile('auto', 0.15)).toEqual(morning);
+    expect(getCircadianActivityProfile('auto', 0.82)).toEqual(night);
+  });
+});
+
+describe('Phase 2 enrichment props', () => {
+  it('registers sand_bath, dig_box, and chew_stand with expected roles and footprints', () => {
+    const sandBath = CATALOG_BY_ID['sand_bath'];
+    const digBox = CATALOG_BY_ID['dig_box'];
+    const chewStand = CATALOG_BY_ID['chew_stand'];
+
+    expect(sandBath?.interactiveRole).toBe('sand_bath');
+    expect(getItemFootprint(sandBath, 0)).toEqual({ w: 1, d: 1 });
+
+    expect(digBox?.interactiveRole).toBe('dig_box');
+    expect(getItemFootprint(digBox, 0)).toEqual({ w: 2, d: 1 });
+    expect(getItemFootprint(digBox, 90)).toEqual({ w: 1, d: 2 });
+
+    expect(chewStand?.interactiveRole).toBe('chew');
+    expect(getItemFootprint(chewStand, 0)).toEqual({ w: 1, d: 1 });
+  });
+});
+
+describe('Phase 3 living decor roles', () => {
+  it('assigns interactive music and perch roles to vinyl console, loft, and sofa', () => {
+    expect(CATALOG_BY_ID['record_console']?.interactiveRole).toBe('music');
+    expect(CATALOG_BY_ID['wooden_loft']?.interactiveRole).toBe('perch');
+    expect(CATALOG_BY_ID['cozy_sofa']?.interactiveRole).toBe('perch');
+  });
+});
+
+
+
 

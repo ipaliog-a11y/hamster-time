@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionDock } from './components/ActionDock';
 import { AdoptionModal } from './components/AdoptionModal';
 import { DecorateBar } from './components/DecorateBar';
+import { DoctorCareModal } from './components/DoctorCareModal';
 import { ForageMiniGameHud } from './components/ForageMiniGameHud';
 import { HugModeHud } from './components/HugModeHud';
 import { BagTab, InventoryDrawer } from './components/InventoryDrawer';
@@ -27,6 +28,12 @@ import {
   getItemVariant,
   pruneExpiredFloorFood,
 } from './game/catalog';
+import {
+  advanceNeglectDays,
+  applyDoctorRecovery,
+  applySicknessOnset,
+  completeAmbulanceDeparture,
+} from './game/sickness';
 import { loadGameSave, resetGameSave, saveGameData } from './game/storage';
 import {
   BedOverlayState,
@@ -40,6 +47,7 @@ import {
   HamsterBreedId,
   InteractionMode,
   PlacedItem,
+  SandBathOverlayState,
   TimeMode,
   WaterTankOverlayState,
   WheelGameState,
@@ -106,6 +114,13 @@ export default function App() {
     dirtiness: save.bedDirtiness,
     cleaning: false,
   });
+  const [sandBathOverlay, setSandBathOverlay] = useState<SandBathOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    dirtiness: save.sandBathDirtiness,
+    sifting: false,
+  });
 
   // Decorate mode state
   const [placingItemId, setPlacingItemId] = useState<string | null>(null);
@@ -168,6 +183,10 @@ export default function App() {
     save.bedDirtiness,
     save.storedHouseFood,
     save.ignoredFloorFood,
+    save.doctorVisits,
+    save.sicknessPhase,
+    save.sickReason,
+    save.doctorReturnAtMs,
     save.activeWallpaper,
     save.activeFloor,
     save.activeWallArt,
@@ -413,11 +432,53 @@ export default function App() {
             Math.round(prev.bedDirtiness) === dirtiness ? prev : { ...prev, bedDirtiness: dirtiness }
           );
           if (!cleaning && dirtiness <= 0) {
-            showToast(`${saveRef.current.name}'s bed is sparkling clean!`, 'sage');
+            const hasStash = saveRef.current.storedHouseFood.length > 0;
+            showToast(
+              hasStash
+                ? `Bed cleaned — ${saveRef.current.name}'s secret snack stash is safe!`
+                : `${saveRef.current.name}'s bed is sparkling clean!`,
+              'sage'
+            );
           }
         },
         onBedOverlay: (overlay) => {
           setBedOverlay(overlay);
+        },
+        onSandBathDirtinessChanged: (dirtiness, sifting) => {
+          setSave((prev) =>
+            Math.round(prev.sandBathDirtiness) === dirtiness
+              ? prev
+              : { ...prev, sandBathDirtiness: dirtiness }
+          );
+          if (!sifting && dirtiness <= 0) {
+            showToast('Sand bath sifted fresh & fluffy!', 'sage');
+          }
+        },
+        onSandBathOverlay: (overlay) => {
+          setSandBathOverlay(overlay);
+        },
+        onSandBathCompleted: () => {
+          setSave((prev) => ({
+            ...prev,
+            stats: {
+              ...prev.stats,
+              happiness: Math.min(100, prev.stats.happiness + 8),
+            },
+          }));
+          showToast(`${saveRef.current.name} rolled in the sand bath! Coat looks extra fluffy.`, 'sage');
+        },
+        onDigBoxTreasure: (coins) => {
+          if (saveRef.current.autoCare) return;
+          setSave((prev) => ({ ...prev, coins: prev.coins + coins }));
+          showToast(`${saveRef.current.name} unearthed +${coins} Sunflower Coins in the dig box!`, 'amber');
+        },
+        onVinylToggled: (playing) => {
+          showToast(
+            playing
+              ? `Vinyl Hi-Fi spinning! ${saveRef.current.name} loves the lo-fi groove.`
+              : 'Vinyl Hi-Fi paused.',
+            'amber'
+          );
         },
         onWheelOverspeedPhase: (phase) => {
           const prev = wheelGameRef.current;
@@ -577,6 +638,9 @@ export default function App() {
         onTimeOfDayLabel: () => {
           // Handled visually via sky light & room atmosphere
         },
+        onAmbulanceDeparted: () => {
+          setSave((prev) => completeAmbulanceDeparture(prev, Date.now()));
+        },
         onWebGLFallback: () => {
           setWebglError(true);
         },
@@ -591,8 +655,10 @@ export default function App() {
     engine.setWaterTankLevel(initial.waterTankLevel);
     engine.setFoodBowlLevel(initial.foodBowlLevel);
     engine.setBedDirtiness(initial.bedDirtiness);
+    engine.setSandBathDirtiness(initial.sandBathDirtiness);
     engine.syncFoodState(initial.storedHouseFood, initial.ignoredFloorFood);
     engine.updateStatsSnapshot(initial.stats, initial.autoCare);
+    engine.setSicknessPhase(initial.sicknessPhase);
     engineRef.current = engine;
 
     return () => {
@@ -647,6 +713,10 @@ export default function App() {
   }, [save.bedDirtiness]);
 
   useEffect(() => {
+    engineRef.current?.setSandBathDirtiness(save.sandBathDirtiness);
+  }, [save.sandBathDirtiness]);
+
+  useEffect(() => {
     engineRef.current?.syncFoodState(save.storedHouseFood, save.ignoredFloorFood);
   }, [save.storedHouseFood, save.ignoredFloorFood]);
 
@@ -654,11 +724,30 @@ export default function App() {
     engineRef.current?.updateStatsSnapshot(save.stats, save.autoCare);
   }, [save.stats, save.autoCare]);
 
-  // Real-time condition bars, playtime day counter, bed dirtiness & 2-day ignored food cleanup (every 500ms)
+  useEffect(() => {
+    if (save.sicknessPhase !== 'ambulance_pickup') {
+      engineRef.current?.setSicknessPhase(save.sicknessPhase);
+    }
+    if (save.sicknessPhase !== 'none') {
+      setActiveDrawer('none');
+      setPlacingItemId(null);
+      setSelectedPlaced(null);
+      setInteractionMode('care');
+      setCameraMode('room');
+      wheelGameRef.current = INITIAL_WHEEL_STATE;
+      setWheelGame(INITIAL_WHEEL_STATE);
+      forageGameRef.current = INITIAL_FORAGE_STATE;
+      setForageGame(INITIAL_FORAGE_STATE);
+    }
+  }, [save.sicknessPhase]);
+
+  // Real-time condition bars, playtime day counter, bed dirtiness, 2-day neglect sickness & ignored food cleanup (every 500ms)
   useEffect(() => {
     if (!save.adopted) return;
     const interval = window.setInterval(() => {
       setSave((prev) => {
+        if (prev.sicknessPhase !== 'none') return prev;
+
         const s = prev.stats;
         const sleeping = isSleeping;
         const inWheel = wheelGame.active && !wheelGame.finished;
@@ -702,18 +791,34 @@ export default function App() {
           }
         }
 
-        return {
+        const nextStats = {
+          happiness: nextHappiness,
+          hunger: nextHunger,
+          thirst: nextThirst,
+          sleepiness: nextSleepiness,
+        };
+
+        const { nextNeglect, triggeredMetric } = advanceNeglectDays(
+          prev.neglectZeroDays,
+          nextStats,
+          dayDelta
+        );
+
+        const updated: GameSaveData = {
           ...prev,
           playtimeDays: nextPlaytimeDays,
           bedDirtiness: nextBedDirtiness,
           ignoredFloorFood: nextIgnored,
-          stats: {
-            happiness: nextHappiness,
-            hunger: nextHunger,
-            thirst: nextThirst,
-            sleepiness: nextSleepiness,
-          },
+          neglectZeroDays: nextNeglect,
+          stats: nextStats,
         };
+
+        if (triggeredMetric !== null) {
+          cozyAudio.playSickWhimper();
+          return applySicknessOnset(updated, triggeredMetric);
+        }
+
+        return updated;
       });
     }, 500);
     return () => window.clearInterval(interval);
@@ -1206,12 +1311,29 @@ export default function App() {
     setSave((prev) => ({ ...prev, dayDurationMinutes: minutes }));
   }, []);
 
+  const handleCallDoctor = useCallback(() => {
+    setActiveDrawer('none');
+    setPlacingItemId(null);
+    setSelectedPlaced(null);
+    setInteractionMode('care');
+    setCameraMode('room');
+    setSave((prev) => ({ ...prev, sicknessPhase: 'ambulance_pickup' }));
+    engineRef.current?.startAmbulancePickup();
+  }, []);
+
+  const handleBringHomeFromDoctor = useCallback(() => {
+    cozyAudio.playHappyChirp(3);
+    setSave((prev) => applyDoctorRecovery(prev));
+    showToast(`Welcome home, ${saveRef.current.name}! Keep those care bars above 0%.`, 'sage');
+  }, [showToast]);
+
   const handleResetGame = useCallback(() => {
     engineRef.current?.exitHugMode();
     engineRef.current?.exitWheelGame();
     engineRef.current?.exitForageGame();
     engineRef.current?.cancelPlacing();
     engineRef.current?.setInteractionMode('care');
+    engineRef.current?.setSicknessPhase('none');
     const fresh = resetGameSave();
     setSave(fresh);
     setIsSleeping(false);
@@ -1334,13 +1456,15 @@ export default function App() {
             isSleeping={isSleeping}
             autoCare={save.autoCare}
             playtimeDays={save.playtimeDays}
-            onOpenSettings={() =>
-              setActiveDrawer((d) => (d === 'settings' ? 'none' : 'settings'))
-            }
+            neglectZeroDays={save.sicknessPhase === 'none' ? save.neglectZeroDays : undefined}
+            onOpenSettings={() => {
+              if (save.sicknessPhase !== 'none') return;
+              setActiveDrawer((d) => (d === 'settings' ? 'none' : 'settings'));
+            }}
           />
 
           {/* Floating Water Tank Capacity Droplet % Indicator right beside the 3D tank */}
-          {waterOverlay.visible && (
+          {save.sicknessPhase === 'none' && waterOverlay.visible && (
             <div
               className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
                 waterOverlay.filling
@@ -1380,7 +1504,7 @@ export default function App() {
           )}
 
           {/* Floating Food Bowl Capacity % Indicator right beside the 3D food bowl */}
-          {foodOverlay.visible && (
+          {save.sicknessPhase === 'none' && foodOverlay.visible && (
             <div
               className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
                 foodOverlay.filling
@@ -1420,7 +1544,7 @@ export default function App() {
           )}
 
           {/* Floating Bed / House Dirtiness % Indicator (long-press to clean) */}
-          {bedOverlay.visible && (
+          {save.sicknessPhase === 'none' && bedOverlay.visible && (
             <div
               className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
                 bedOverlay.cleaning
@@ -1443,8 +1567,35 @@ export default function App() {
             </div>
           )}
 
+          {/* Floating Sand Bath Sift Indicator (long-press to sift fresh) */}
+          {sandBathOverlay.visible && (
+            <div
+              className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
+                sandBathOverlay.sifting
+                  ? 'scale-110 bg-[#E8F6EC] border-[#4A7C59] text-[#2F5D3D]'
+                  : sandBathOverlay.dirtiness >= 70
+                  ? 'bg-[#FFF3DF] border-[#C97A2B] text-[#8C5216]'
+                  : 'bg-[rgba(250,247,242,0.92)] border-[#DFD5C8] text-[#6B5749]'
+              }`}
+              style={{ left: `${Math.round(sandBathOverlay.x)}px`, top: `${Math.round(sandBathOverlay.y)}px` }}
+              aria-hidden="true"
+            >
+              <span className="text-[11px] leading-none">
+                {sandBathOverlay.sifting ? '✨' : '🏖️'}
+              </span>
+              <span className="font-mono-num text-[11px] font-bold leading-none">
+                {sandBathOverlay.sifting && sandBathOverlay.dirtiness <= 0
+                  ? 'Fresh!'
+                  : `${sandBathOverlay.dirtiness}% sifting`}
+              </span>
+            </div>
+          )}
+
           {/* Side Icon-Only Window Sky Light Button + Ceiling Light Switch underneath */}
-          {interactionMode !== 'hug' && !wheelGame.active && activeDrawer === 'none' && (
+          {save.sicknessPhase === 'none' &&
+            interactionMode !== 'hug' &&
+            !wheelGame.active &&
+            activeDrawer === 'none' && (
             <SideLightingControls
               timeMode={save.timeMode}
               ceilingLightOn={save.lighting.ceilingLightOn}
@@ -1454,7 +1605,7 @@ export default function App() {
           )}
 
           {/* Subtle Top-Center Feedback Toast */}
-          {toast && (
+          {toast && save.sicknessPhase === 'none' && (
             <div
               key={toast.id}
               role="status"
@@ -1464,8 +1615,20 @@ export default function App() {
             </div>
           )}
 
+          {/* Sickness Prompt, Ambulance Banner & Vet Waiting Room Card */}
+          <DoctorCareModal
+            hamsterName={save.name}
+            phase={save.sicknessPhase}
+            sickReason={save.sickReason}
+            doctorVisits={save.doctorVisits}
+            doctorReturnAtMs={save.doctorReturnAtMs}
+            onCallDoctor={handleCallDoctor}
+            onBringHome={handleBringHomeFromDoctor}
+            onResetGame={handleResetGame}
+          />
+
           {/* Decorate Grid Toolbar */}
-          {interactionMode === 'decorate' && activeDrawer === 'none' && (
+          {save.sicknessPhase === 'none' && interactionMode === 'decorate' && activeDrawer === 'none' && (
             <DecorateBar
               placingItemId={placingItemId}
               placingRotation={placingRotation}
@@ -1489,13 +1652,14 @@ export default function App() {
           )}
 
           {/* Settings Menu Modal */}
-          {activeDrawer === 'settings' && (
+          {save.sicknessPhase === 'none' && activeDrawer === 'settings' && (
             <SettingsModal
               playtimeDays={save.playtimeDays}
               dayDurationMinutes={save.dayDurationMinutes}
               autoCare={save.autoCare}
               muted={save.muted}
               storedFoodCount={save.storedHouseFood.length}
+              doctorVisits={save.doctorVisits}
               onChangeDayDuration={handleChangeDayDuration}
               onToggleAutoCare={handleToggleAutoCare}
               onToggleMute={() =>
@@ -1507,7 +1671,7 @@ export default function App() {
           )}
 
           {/* Shop Drawer */}
-          {activeDrawer === 'shop' && (
+          {save.sicknessPhase === 'none' && activeDrawer === 'shop' && (
             <ShopDrawer
               coins={save.coins}
               inventory={save.inventory}
@@ -1520,7 +1684,7 @@ export default function App() {
           )}
 
           {/* Inventory Drawer */}
-          {activeDrawer === 'inventory' && (
+          {save.sicknessPhase === 'none' && activeDrawer === 'inventory' && (
             <InventoryDrawer
               initialTab={inventoryInitialTab}
               inventory={save.inventory}
@@ -1556,7 +1720,7 @@ export default function App() {
           )}
 
           {/* Close-Up Hug Mode Bar, Mini-Game Overlays, OR Collapsible Bottom Dock */}
-          {interactionMode === 'hug' ? (
+          {save.sicknessPhase !== 'none' ? null : interactionMode === 'hug' ? (
             <HugModeHud
               hamsterName={save.name}
               autoCare={save.autoCare}

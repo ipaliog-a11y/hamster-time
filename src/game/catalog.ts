@@ -208,6 +208,45 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     gridDepth: 1,
     interactiveRole: 'tunnel',
   },
+  {
+    id: 'dig_box',
+    name: 'Deep Bedding Dig Box',
+    category: 'toy',
+    price: 70,
+    description: 'Slatted timber burrow box packed with fluffy paper bedding for digging & hidden coins.',
+    accentHex: '#C49563',
+    secondaryHex: '#EFE6D8',
+    gridWidth: 2,
+    gridDepth: 1,
+    interactiveRole: 'dig_box',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'chew_stand',
+    name: 'Millet & Applewood Chew',
+    category: 'toy',
+    price: 40,
+    description: 'Upright golden millet sprays and crisp applewood twigs for healthy gnawing.',
+    accentHex: '#D6A64F',
+    secondaryHex: '#8F643E',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'chew',
+    textureVariants: WOOD_VARIANTS,
+  },
+  {
+    id: 'sand_bath',
+    name: 'Ceramic Sand Bath',
+    category: 'furniture',
+    price: 60,
+    description: 'Smooth glazed basin filled with fine bathing sand for fluffy rolling. Long-press to sift.',
+    accentHex: '#E5CFA6',
+    secondaryHex: '#7D9985',
+    gridWidth: 1,
+    gridDepth: 1,
+    interactiveRole: 'sand_bath',
+    textureVariants: POUF_VARIANTS,
+  },
 
   // ==================== FURNITURE & DECOR ====================
   {
@@ -234,7 +273,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     secondaryHex: '#B68A5D',
     gridWidth: 2,
     gridDepth: 1,
-    interactiveRole: 'decor',
+    interactiveRole: 'perch',
     textureVariants: FABRIC_SOFA_VARIANTS,
   },
   {
@@ -255,12 +294,12 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     name: 'Vinyl Hi-Fi Credenza',
     category: 'furniture',
     price: 110,
-    description: 'Mid-century audio cabinet with brass turntable and stacked vinyl sleeves.',
+    description: 'Mid-century audio cabinet with brass turntable. Tap to play cozy lo-fi vinyl!',
     accentHex: '#7D5436',
     secondaryHex: '#D4A84E',
     gridWidth: 2,
     gridDepth: 1,
-    interactiveRole: 'decor',
+    interactiveRole: 'music',
     textureVariants: WOOD_VARIANTS,
   },
   {
@@ -273,7 +312,7 @@ export const CATALOG_ITEMS: CatalogItem[] = [
     secondaryHex: '#849E88',
     gridWidth: 1,
     gridDepth: 1,
-    interactiveRole: 'decor',
+    interactiveRole: 'perch',
     textureVariants: HIDEOUT_VARIANTS,
   },
   {
@@ -912,3 +951,70 @@ export function calculateTickHappinessDelta(
   if (needsLow) return -0.22;
   return sleeping ? 0.08 : -0.05;
 }
+
+export interface BreedBehaviorProfile {
+  /** Multiplier on how fast sustained petting melts into pancake mode */
+  pancakeRate: number;
+  /** Multiplier on autonomous wheel & playful hop frequency */
+  zoomieFactor: number;
+  /** Multiplier on voluntary nap tendency */
+  napBias: number;
+  /** Multiplier on autonomous walk speed */
+  speedMultiplier: number;
+}
+
+/**
+ * Distinct, authentic personality weights per hamster breed:
+ * - Syrian: affectionate, relaxes into pancake mode fastest
+ * - Winter White: plump, cozy napper and relaxed lounger
+ * - Roborovski: speedy desert sprinter with high zoomie energy
+ */
+export function getBreedBehaviorProfile(breedId: HamsterBreedId): BreedBehaviorProfile {
+  switch (breedId) {
+    case 'syrian':
+      return { pancakeRate: 1.35, zoomieFactor: 1.0, napBias: 1.0, speedMultiplier: 1.0 };
+    case 'winter_white':
+      return { pancakeRate: 1.15, zoomieFactor: 0.85, napBias: 1.3, speedMultiplier: 0.94 };
+    case 'roborovski':
+      return { pancakeRate: 0.85, zoomieFactor: 1.45, napBias: 0.78, speedMultiplier: 1.22 };
+  }
+}
+
+export interface CircadianActivityProfile {
+  /** Higher in morning (cozy daytime rest), lower at dusk/night */
+  napChanceScale: number;
+  /** Higher at dusk & night (crepuscular/nocturnal hamster zoomies) */
+  activePlayScale: number;
+  /** Higher in morning/day for relaxed floor pancaking & grooming */
+  loungeScale: number;
+}
+
+/**
+ * Computes crepuscular/nocturnal activity weights from TimeMode and sky sunPhase (0..1, where
+ * ~0.0-0.35 is morning/day, ~0.35-0.65 is golden dusk, ~0.65-1.0 is starry night).
+ */
+export function getCircadianActivityProfile(
+  timeMode: 'auto' | 'morning' | 'dusk' | 'night',
+  sunPhase = 0.25
+): CircadianActivityProfile {
+  const effectivePhase =
+    timeMode === 'morning'
+      ? 0.18
+      : timeMode === 'dusk'
+        ? 0.52
+        : timeMode === 'night'
+          ? 0.85
+          : ((sunPhase % 1) + 1) % 1;
+
+  if (effectivePhase < 0.38) {
+    // Morning: sleepy, cozy naps & calm grooming/pancaking
+    return { napChanceScale: 1.45, activePlayScale: 0.72, loungeScale: 1.4 };
+  }
+  if (effectivePhase < 0.68) {
+    // Golden hour dusk: waking up, curious & playful
+    return { napChanceScale: 0.85, activePlayScale: 1.28, loungeScale: 1.0 };
+  }
+  // Night: peak nocturnal energy—wheel marathons & playful hops
+  return { napChanceScale: 0.65, activePlayScale: 1.45, loungeScale: 0.75 };
+}
+
