@@ -480,6 +480,7 @@ export class HamsterRoomEngine {
   private pullGrabbedUv: THREE.Vector2 | undefined = undefined;
   private pullMovedEnough = false;
   private hasHoverFurHit = false;
+  private lastBallSoundAt = 0;
   private lastHoverRuffleTime = 0;
   private pointerDownPos = new THREE.Vector2();
   private lastPetPos = new THREE.Vector2();
@@ -671,11 +672,11 @@ export class HamsterRoomEngine {
 
   private applyRoomOrbitLimits(): void {
     this.controls.minDistance = 4.2;
-    this.controls.maxDistance = 15.5;
-    this.controls.minAzimuthAngle = 0.14;
-    this.controls.maxAzimuthAngle = 1.43;
-    this.controls.minPolarAngle = 0.48;
-    this.controls.maxPolarAngle = 1.24;
+    this.controls.maxDistance = 26;
+    this.controls.minAzimuthAngle = -Infinity;
+    this.controls.maxAzimuthAngle = Infinity;
+    this.controls.minPolarAngle = 0.2;
+    this.controls.maxPolarAngle = 1.5;
   }
 
   private applyHugOrbitLimits(): void {
@@ -3448,7 +3449,11 @@ export class HamsterRoomEngine {
             if (vn < 0) {
               entry.ballVel.x -= 1.72 * vn * hit.hitNormalX;
               entry.ballVel.z -= 1.72 * vn * hit.hitNormalZ;
-              cozyAudio.playWoodTap(1.4);
+              const nowMs = performance.now();
+              if (-vn > 0.45 && nowMs - this.lastBallSoundAt > 140) {
+                this.lastBallSoundAt = nowMs;
+                cozyAudio.playWoodTap(1.4);
+              }
             }
           }
 
