@@ -8,6 +8,7 @@ interface SettingsModalProps {
   autoCare: boolean;
   muted: boolean;
   storedFoodCount: number;
+  doctorVisits?: number;
   onChangeDayDuration: (minutes: DayDurationMinutes) => void;
   onToggleAutoCare: () => void;
   onToggleMute: () => void;
@@ -23,6 +24,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   autoCare,
   muted,
   storedFoodCount,
+  doctorVisits = 0,
   onChangeDayDuration,
   onToggleAutoCare,
   onToggleMute,
@@ -74,7 +76,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div>
               <div className="text-xs font-semibold text-[#5C493C]">Playtime</div>
               <div className="text-[11px] text-[#7D6655]">
-                House food stash: {storedFoodCount}/4 pieces
+                House stash: {storedFoodCount}/4 · Vet visits: {doctorVisits}/3
               </div>
             </div>
           </div>

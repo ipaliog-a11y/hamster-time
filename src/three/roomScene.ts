@@ -27,6 +27,7 @@ import {
   registerToyTap,
 } from '../game/interactions';
 import { cozyAudio } from '../game/audio';
+import { findClearAmbulanceSpot } from '../game/sickness';
 import {
   BedOverlayState,
   CameraMode,
@@ -38,11 +39,13 @@ import {
   InteractionMode,
   LightingSettings,
   PlacedItem,
+  SicknessPhase,
   StoredHouseFood,
   TimeMode,
   WaterTankOverlayState,
   WheelOverspeedPhase,
 } from '../game/types';
+import { CuteAmbulance } from './ambulanceModel';
 import {
   FurnitureBuildResult,
   buildFurnitureModel,
@@ -106,6 +109,7 @@ export interface RoomEngineCallbacks {
   ) => void;
   onSelectPlacedItem: (placed: PlacedItem | null) => void;
   onTimeOfDayLabel: (label: string, isNight: boolean) => void;
+  onAmbulanceDeparted?: () => void;
   onWebGLFallback?: () => void;
 }
 
@@ -310,9 +314,31 @@ export class HamsterRoomEngine {
     | 'playing_tunnel'
     | 'wheel_game'
     | 'forage_game'
-    | 'hug' = 'idle';
+    | 'hug'
+    | 'sick'
+    | 'ambulance_boarding'
+    | 'at_doctor' = 'idle';
   private aiTarget = new THREE.Vector3(0.4, 0, 0.5);
   private aiTimer = 2.0;
+
+  // Sickness & Cute Ambulance Pickup Sequence
+  private sicknessPhase: SicknessPhase = 'none';
+  private ambulance: CuteAmbulance | null = null;
+  private ambulancePhase:
+    | 'idle'
+    | 'drive_in'
+    | 'open_doors'
+    | 'hamster_walk'
+    | 'hamster_hop_in'
+    | 'close_doors'
+    | 'drive_out' = 'idle';
+  private ambulancePos = new THREE.Vector3(5.6, 0, 0.5);
+  private ambulanceYaw = -Math.PI / 2;
+  private ambulanceStopPos = new THREE.Vector3(0.8, 0, 0.5);
+  private ambulanceTimer = 0;
+  private ambulanceSirenTimer = 0;
+  private ambulanceHopStart = new THREE.Vector3();
+  private ambulanceHopEnd = new THREE.Vector3();
   private activeTreatTarget: ActiveTreat | null = null;
   private activeToyInstanceId: string | null = null;
   private sleepPetCount = 0;
@@ -1994,6 +2020,7 @@ export class HamsterRoomEngine {
 
   private onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
+    if (this.sicknessPhase !== 'none') return;
     this.isPointerDown = true;
     this.pointerDownPos.set(e.clientX, e.clientY);
     this.lastPetPos.set(e.clientX, e.clientY);
@@ -3042,9 +3069,259 @@ export class HamsterRoomEngine {
     this.aiTimer = 4.2;
   }
 
+  public setSicknessPhase(phase: SicknessPhase): void {
+    const prev = this.sicknessPhase;
+    this.sicknessPhase = phase;
+
+    if (phase === 'sick') {
+      if (this.aiState === 'sleeping') {
+        this.callbacks.onSleepChanged(false);
+      }
+      if (this.interactionMode === 'hug') this.exitHugMode();
+      if (this.interactionMode === 'wheel_game') this.exitWheelGame();
+      if (this.interactionMode === 'forage_game') this.exitForageGame();
+      if (this.interactionMode === 'decorate') {
+        this.cancelPlacing();
+        this.setInteractionMode('care');
+      }
+      this.ambulancePhase = 'idle';
+      if (this.ambulance) this.ambulance.root.visible = false;
+      this.hamster.root.visible = true;
+      this.hamster.root.scale.setScalar(1);
+      this.hamsterPos.y = 0;
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.quaternion.setFromAxisAngle(_axis.set(0, 1, 0), this.hamsterYaw);
+      this.aiState = 'sick';
+      this.hamsterPose = 'sick';
+      return;
+    }
+
+    if (phase === 'waiting_room') {
+      this.ambulancePhase = 'idle';
+      if (this.ambulance) this.ambulance.root.visible = false;
+      this.hamster.root.visible = false;
+      this.aiState = 'at_doctor';
+      return;
+    }
+
+    if (phase === 'none') {
+      this.ambulancePhase = 'idle';
+      if (this.ambulance) this.ambulance.root.visible = false;
+      this.hamster.root.visible = true;
+      this.hamster.root.scale.setScalar(1);
+      if (prev !== 'none' || this.aiState === 'sick' || this.aiState === 'at_doctor' || this.aiState === 'ambulance_boarding') {
+        const spot = findClearAmbulanceSpot(this.propAabbs, GRID_SIZE);
+        this.hamsterPos.set(spot.x, 0, spot.z);
+        this.hamsterYaw = 0.45;
+        this.hamster.root.position.copy(this.hamsterPos);
+        this.hamster.root.quaternion.setFromAxisAngle(_axis.set(0, 1, 0), this.hamsterYaw);
+        this.aiState = 'idle';
+        this.aiTimer = 1.4;
+        this.hamsterPose = 'idle';
+        this.hamster.triggerHappyHop(1.3);
+        this.spawnParticles(this.hamsterPos.x, 0.36, this.hamsterPos.z, 'sparkle', 8);
+      }
+    }
+  }
+
+  public startAmbulancePickup(): void {
+    if (this.aiState === 'sleeping') {
+      this.callbacks.onSleepChanged(false);
+    }
+    if (this.interactionMode === 'hug') this.exitHugMode();
+    if (this.interactionMode === 'wheel_game') this.exitWheelGame();
+    if (this.interactionMode === 'forage_game') this.exitForageGame();
+    if (this.interactionMode === 'decorate') {
+      this.cancelPlacing();
+      this.setInteractionMode('care');
+    }
+
+    this.sicknessPhase = 'ambulance_pickup';
+    this.setCameraMode('room');
+
+    if (!this.ambulance) {
+      this.ambulance = new CuteAmbulance(this.shadowTex);
+      this.scene.add(this.ambulance.root);
+    }
+
+    const spot = findClearAmbulanceSpot(this.propAabbs, GRID_SIZE);
+    this.ambulanceStopPos.set(spot.x, 0, spot.z);
+    // Enter from the open right side (+X), heading toward -X
+    this.ambulancePos.set(5.6, 0, spot.z);
+    this.ambulanceYaw = -Math.PI / 2;
+    this.ambulance.root.position.copy(this.ambulancePos);
+    this.ambulance.root.rotation.set(0, this.ambulanceYaw, 0);
+    this.ambulance.root.visible = true;
+
+    this.hamster.root.visible = true;
+    this.hamster.root.scale.setScalar(1);
+    this.hamsterPos.y = 0;
+    this.aiState = 'ambulance_boarding';
+    this.ambulancePhase = 'drive_in';
+    this.ambulanceTimer = 0;
+    this.ambulanceSirenTimer = 0;
+    cozyAudio.playAmbulanceChime();
+  }
+
+  private updateAmbulanceSequence(dt: number): void {
+    if (!this.ambulance || this.ambulancePhase === 'idle') return;
+
+    this.ambulanceTimer += dt;
+    this.ambulanceSirenTimer += dt;
+
+    let forwardSpeed = 0;
+    let targetDoorOpen = 0;
+    const sirenActive =
+      this.ambulancePhase === 'drive_in' ||
+      this.ambulancePhase === 'drive_out' ||
+      this.ambulancePhase === 'open_doors';
+
+    if (this.ambulancePhase === 'drive_in') {
+      const distRemaining = this.ambulancePos.x - this.ambulanceStopPos.x;
+      if (this.ambulanceSirenTimer >= 1.15) {
+        this.ambulanceSirenTimer = 0;
+        cozyAudio.playAmbulanceChime();
+      }
+      if (distRemaining > 0.04) {
+        forwardSpeed = THREE.MathUtils.clamp(distRemaining * 1.45, 0.55, 2.75);
+        this.ambulancePos.x = Math.max(
+          this.ambulanceStopPos.x,
+          this.ambulancePos.x - forwardSpeed * dt
+        );
+      } else {
+        this.ambulancePos.x = this.ambulanceStopPos.x;
+        this.ambulancePhase = 'open_doors';
+        this.ambulanceTimer = 0;
+        cozyAudio.playWoodTap(1.1);
+      }
+    } else if (this.ambulancePhase === 'open_doors') {
+      targetDoorOpen = 1;
+      if (this.ambulanceTimer >= 0.6) {
+        this.ambulancePhase = 'hamster_walk';
+        this.ambulanceTimer = 0;
+      }
+    } else if (this.ambulancePhase === 'hamster_walk') {
+      targetDoorOpen = 1;
+      this.ambulance.getRearEntryWorldPos(_v1, 0.78);
+      const dx = _v1.x - this.hamsterPos.x;
+      const dz = _v1.z - this.hamsterPos.z;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist > 0.16 && this.ambulanceTimer < 4.2) {
+        const walkSpeed = 1.45;
+        const step = Math.min(dist, walkSpeed * dt);
+        this.hamsterPos.x += (dx / dist) * step;
+        this.hamsterPos.z += (dz / dist) * step;
+        const clamped = resolveCircleVsAabbs(
+          this.hamsterPos.x,
+          this.hamsterPos.z,
+          0.22,
+          this.propAabbs
+        );
+        this.hamsterPos.x = clamped.x;
+        this.hamsterPos.z = clamped.z;
+        const desiredYaw = Math.atan2(dx, dz);
+        const diff = Math.atan2(
+          Math.sin(desiredYaw - this.hamsterYaw),
+          Math.cos(desiredYaw - this.hamsterYaw)
+        );
+        this.hamsterYaw += diff * Math.min(1, dt * 8);
+        this.hamster.root.position.copy(this.hamsterPos);
+        this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+        this.hamster.update(dt, 'walk', walkSpeed, 0);
+      } else {
+        this.ambulanceHopStart.copy(this.hamsterPos);
+        this.ambulance.getCabinWorldPos(this.ambulanceHopEnd);
+        this.ambulancePhase = 'hamster_hop_in';
+        this.ambulanceTimer = 0;
+        cozyAudio.playTossPop();
+      }
+    } else if (this.ambulancePhase === 'hamster_hop_in') {
+      targetDoorOpen = 1;
+      const duration = 0.55;
+      const t = Math.min(1, this.ambulanceTimer / duration);
+      const ease = 1 - Math.pow(1 - t, 2);
+      this.hamsterPos.lerpVectors(this.ambulanceHopStart, this.ambulanceHopEnd, ease);
+      this.hamsterPos.y += Math.sin(t * Math.PI) * 0.34;
+      const scale = 1 - t * 0.25;
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.scale.setScalar(scale);
+      this.hamster.update(dt, 'walk', 1.1, 0);
+
+      if (t >= 1) {
+        this.hamster.root.visible = false;
+        this.hamster.root.scale.setScalar(1);
+        this.ambulancePhase = 'close_doors';
+        this.ambulanceTimer = 0;
+        cozyAudio.playWoodTap(0.95);
+      }
+    } else if (this.ambulancePhase === 'close_doors') {
+      targetDoorOpen = 0;
+      if (this.ambulanceTimer >= 0.55) {
+        this.ambulancePhase = 'drive_out';
+        this.ambulanceTimer = 0;
+        this.ambulanceSirenTimer = 0;
+        cozyAudio.playAmbulanceChime();
+      }
+    } else if (this.ambulancePhase === 'drive_out') {
+      targetDoorOpen = 0;
+      if (this.ambulanceSirenTimer >= 1.05) {
+        this.ambulanceSirenTimer = 0;
+        cozyAudio.playAmbulanceChime();
+      }
+      // Smoothly turn left from -X (-PI/2) toward +Z (0) and drive cleanly out the open front edge
+      const targetYaw = 0;
+      this.ambulanceYaw = THREE.MathUtils.damp(this.ambulanceYaw, targetYaw, 3.2, dt);
+      forwardSpeed = THREE.MathUtils.clamp(0.75 + this.ambulanceTimer * 2.1, 0.75, 2.95);
+      this.ambulancePos.x += Math.sin(this.ambulanceYaw) * forwardSpeed * dt;
+      this.ambulancePos.z += Math.cos(this.ambulanceYaw) * forwardSpeed * dt;
+
+      if (this.ambulancePos.z > 5.4 || this.ambulancePos.x > 5.8 || this.ambulanceTimer > 4.2) {
+        this.ambulance.root.visible = false;
+        this.ambulancePhase = 'idle';
+        this.aiState = 'at_doctor';
+        this.callbacks.onAmbulanceDeparted?.();
+        return;
+      }
+    }
+
+    this.ambulance.root.position.copy(this.ambulancePos);
+    this.ambulance.root.rotation.set(0, this.ambulanceYaw, 0);
+    this.ambulance.update(dt, forwardSpeed, targetDoorOpen, sirenActive);
+  }
+
   private updateHamsterAI(dt: number): void {
     if (this.petSoundCooldown > 0) this.petSoundCooldown -= dt;
     let moveSpeed = 0;
+
+    if (this.aiState === 'at_doctor') {
+      this.hamster.root.visible = false;
+      return;
+    }
+
+    if (this.aiState === 'ambulance_boarding') {
+      if (
+        this.ambulancePhase === 'drive_in' ||
+        this.ambulancePhase === 'open_doors'
+      ) {
+        // Watch the arriving ambulance while shivering slightly
+        this.hamsterPos.y = 0;
+        this.hamster.root.position.copy(this.hamsterPos);
+        this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+        this.hamsterPose = 'sick';
+        this.hamster.update(dt, 'sick', 0, 0);
+      }
+      return;
+    }
+
+    if (this.aiState === 'sick') {
+      this.hamsterPos.y = 0;
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+      this.hamsterPose = 'sick';
+      this.hamster.update(dt, 'sick', 0, 0);
+      return;
+    }
 
     // Close-Up Hug Mode: smoothly lift hamster into the cozy center stage
     if (this.aiState === 'hug') {
@@ -3996,6 +4273,7 @@ export class HamsterRoomEngine {
     this.updateDayNightCycle(dt);
     this.updatePhysicsTreats(dt);
     this.updateInteractiveToys(dt);
+    this.updateAmbulanceSequence(dt);
     this.updateHamsterAI(dt);
     this.updateBedDirtParticles(dt);
     this.updateParticles(dt);
@@ -4071,6 +4349,10 @@ export class HamsterRoomEngine {
 
     this.controls?.dispose();
     this.hamster?.dispose();
+    if (this.ambulance) {
+      this.disposeObject3D(this.ambulance.root);
+      this.ambulance = null;
+    }
     this.currentWallpaperTex?.dispose();
     this.currentFloorMap?.dispose();
     this.currentFloorBump?.dispose();

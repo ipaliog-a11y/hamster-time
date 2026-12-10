@@ -178,6 +178,16 @@ export interface ForageGameState {
   coinsEarned: number;
 }
 
+export type NeglectMetric = 'hunger' | 'thirst' | 'happiness';
+
+export interface NeglectZeroDays {
+  hunger: number;
+  thirst: number;
+  happiness: number;
+}
+
+export type SicknessPhase = 'none' | 'sick' | 'ambulance_pickup' | 'waiting_room';
+
 export interface GameSaveData {
   adopted: boolean;
   breed: HamsterBreedId;
@@ -194,6 +204,11 @@ export interface GameSaveData {
   bedDirtiness: number; // 0..100
   storedHouseFood: StoredHouseFood[]; // max 4 pieces
   ignoredFloorFood: IgnoredFloorFood[]; // auto-disappears after 2 in-game days
+  doctorVisits: number; // 0..4 (up to 3 allowed; 4th requires game reset)
+  neglectZeroDays: NeglectZeroDays; // continuous in-game days each metric has stayed at 0%
+  sicknessPhase: SicknessPhase;
+  sickReason: NeglectMetric | null;
+  doctorReturnAtMs: number | null;
   activeWallpaper: string;
   activeFloor: string;
   activeWallArt: string;

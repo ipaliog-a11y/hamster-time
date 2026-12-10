@@ -21,6 +21,7 @@ export type HamsterPose =
   | 'eat'
   | 'drink'
   | 'sleep'
+  | 'sick'
   | 'wheel_run'
   | 'hug';
 
@@ -1604,6 +1605,18 @@ export class ProceduralHamster {
       this.paws[1].position.set(0.11, 0.04, 0.12);
       this.paws[2].position.set(-0.13, 0.04, -0.13);
       this.paws[3].position.set(0.13, 0.04, -0.13);
+    } else if (pose === 'sick') {
+      // Unwell crouched posture with gentle shiver and droopy head
+      targetBodyY = -0.022;
+      targetBodyPitch = 0.14;
+      targetBodyRoll = Math.sin(this.phase * 15) * 0.04;
+      targetHeadPitch = 0.32 + Math.sin(this.phase * 2.4) * 0.04;
+      targetHeadYaw = Math.sin(this.phase * 1.4) * 0.09;
+      targetHeadZ = 0.2;
+      this.paws[0].position.set(-0.11, 0.04, 0.13);
+      this.paws[1].position.set(0.11, 0.04, 0.13);
+      this.paws[2].position.set(-0.135, 0.04, -0.13);
+      this.paws[3].position.set(0.135, 0.04, -0.13);
     } else if (this.groomTimer > 0) {
       // Playful face-washing idle: sit slightly upright and rub cheeks with both tiny paws
       const g = this.phase * 16;
@@ -1650,7 +1663,7 @@ export class ProceduralHamster {
     const hopStretch = 1 + THREE.MathUtils.clamp(this.hopVel * 0.06, -0.08, 0.14);
     this.bodyPivot.scale.set(
       scaleXZ * (pose === 'sleep' ? 1.08 : 1.0) / Math.sqrt(hopStretch),
-      scaleY * (pose === 'sleep' ? 0.86 : 1.0) * hopStretch,
+      scaleY * (pose === 'sleep' ? 0.86 : pose === 'sick' ? 0.92 : 1.0) * hopStretch,
       scaleXZ * (pose === 'sleep' ? 0.92 : targetSpineStretchZ)
     );
     this.baseBodyY = THREE.MathUtils.damp(this.baseBodyY, targetBodyY, 12, safeDt);
@@ -1679,12 +1692,13 @@ export class ProceduralHamster {
     this.headGroup.position.z = THREE.MathUtils.damp(this.headGroup.position.z, targetHeadZ, 8, safeDt);
 
     const sniffRate = pose === 'walk' ? 22 : 16;
-    const sniffAmp = pose === 'sleep' ? 0 : pose === 'walk' ? 0.01 : 0.008;
+    const sniffAmp = pose === 'sleep' || pose === 'sick' ? 0 : pose === 'walk' ? 0.01 : 0.008;
     this.nose.position.y = -0.005 + Math.sin(this.phase * sniffRate) * sniffAmp;
-    this.whiskerGroup.rotation.z = Math.sin(this.phase * (pose === 'walk' ? 20 : 14)) * (pose === 'sleep' ? 0.01 : 0.055);
+    this.whiskerGroup.rotation.z = Math.sin(this.phase * (pose === 'walk' ? 20 : 14)) * (pose === 'sleep' || pose === 'sick' ? 0.01 : 0.055);
 
-    const earFold = THREE.MathUtils.clamp(this.earFlopPos * 0.24, -0.35, 0.55);
-    const earTwitch = pose === 'sleep' ? 0 : Math.sin(this.phase * 5.3) * 0.055;
+    const sickEarDroop = pose === 'sick' ? 0.42 : 0;
+    const earFold = THREE.MathUtils.clamp(this.earFlopPos * 0.24, -0.35, 0.55) + sickEarDroop;
+    const earTwitch = pose === 'sleep' || pose === 'sick' ? 0 : Math.sin(this.phase * 5.3) * 0.055;
     this.leftEar.rotation.z = 0.34 + earFold + earTwitch;
     this.rightEar.rotation.z = -0.34 - earFold - earTwitch;
     this.leftEar.rotation.x = -0.18 - earFold * 0.4;
