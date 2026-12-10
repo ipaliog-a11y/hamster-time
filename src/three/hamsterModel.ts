@@ -26,7 +26,9 @@ export type HamsterPose =
   | 'groom'
   | 'stretch_yawn'
   | 'meerkat'
-  | 'pancake';
+  | 'pancake'
+  | 'sand_roll'
+  | 'dig';
 
 export type FurRegion = 'torso' | 'belly' | 'head';
 
@@ -1758,6 +1760,28 @@ export class ProceduralHamster {
       this.paws.forEach((p) => {
         p.rotation.x = THREE.MathUtils.damp(p.rotation.x, Math.PI / 2, pawL, safeDt);
       });
+    } else if (pose === 'sand_roll') {
+      // Joyful side-to-side sand bath rolling with wiggling paws
+      const r = this.phase * 11;
+      targetBodyRoll = Math.sin(r) * 1.15;
+      targetBodyPitch = -0.1 + Math.cos(r * 2) * 0.08;
+      targetBodyY = 0.05 + Math.abs(Math.sin(r)) * 0.035;
+      targetHeadYaw = Math.sin(r) * 0.25;
+      this.paws[0].position.set(-0.12, 0.11 + Math.sin(r * 2) * 0.03, 0.18);
+      this.paws[1].position.set(0.12, 0.11 - Math.sin(r * 2) * 0.03, 0.18);
+      this.paws[2].position.set(-0.14, 0.09 - Math.sin(r * 2) * 0.025, -0.14);
+      this.paws[3].position.set(0.14, 0.09 + Math.sin(r * 2) * 0.025, -0.14);
+    } else if (pose === 'dig') {
+      // Enthusiastic nose-down burrowing dig with rapid alternating front paws
+      const d = this.phase * 24;
+      targetBodyPitch = 0.34 + Math.sin(d * 0.5) * 0.05;
+      targetBodyY = -0.01;
+      targetHeadPitch = 0.22;
+      targetHeadYaw = Math.sin(d * 0.25) * 0.12;
+      this.paws[0].position.set(-0.11, 0.05 + Math.max(0, Math.sin(d)) * 0.06, 0.2 + Math.cos(d) * 0.07);
+      this.paws[1].position.set(0.11, 0.05 + Math.max(0, -Math.sin(d)) * 0.06, 0.2 - Math.cos(d) * 0.07);
+      this.paws[2].position.set(-0.145, 0.05, -0.16);
+      this.paws[3].position.set(0.145, 0.05, -0.16);
     } else if (pose === 'groom' || this.groomTimer > 0) {
       // Dramatic face-wash grooming: sit upright on haunches and sweep both tiny paws over cheeks & ears
       const g = this.phase * 17;
@@ -1871,6 +1895,7 @@ export class ProceduralHamster {
       pose === 'pancake' ||
       pose === 'stretch_yawn' ||
       pose === 'groom' ||
+      pose === 'sand_roll' ||
       this.pancakeAmount > 0.48 ||
       this.happyEyeTimer > 0;
     this.leftEyeHappy.visible = showHappyArcs;

@@ -216,4 +216,23 @@ describe('breed behavior profiles & circadian activity rhythm', () => {
   });
 });
 
+describe('Phase 2 enrichment props', () => {
+  it('registers sand_bath, dig_box, and chew_stand with expected roles and footprints', () => {
+    const sandBath = CATALOG_BY_ID['sand_bath'];
+    const digBox = CATALOG_BY_ID['dig_box'];
+    const chewStand = CATALOG_BY_ID['chew_stand'];
+
+    expect(sandBath?.interactiveRole).toBe('sand_bath');
+    expect(getItemFootprint(sandBath, 0)).toEqual({ w: 1, d: 1 });
+
+    expect(digBox?.interactiveRole).toBe('dig_box');
+    expect(getItemFootprint(digBox, 0)).toEqual({ w: 2, d: 1 });
+    expect(getItemFootprint(digBox, 90)).toEqual({ w: 1, d: 2 });
+
+    expect(chewStand?.interactiveRole).toBe('chew');
+    expect(getItemFootprint(chewStand, 0)).toEqual({ w: 1, d: 1 });
+  });
+});
+
+
 

@@ -16,6 +16,8 @@ export interface FurnitureBuildResult {
   rollingBall?: THREE.Object3D;
   waterFillMesh?: THREE.Mesh;
   foodFillGroup?: THREE.Group;
+  sandClumpsGroup?: THREE.Group;
+  chewSpraysGroup?: THREE.Group;
 }
 
 function addContactShadow(
@@ -87,7 +89,9 @@ export function buildFurnitureModel(
       itemId === 'coffee_table' ||
       itemId === 'record_console' ||
       itemId === 'hideout_bed' ||
-      itemId === 'wooden_loft')
+      itemId === 'wooden_loft' ||
+      itemId === 'dig_box' ||
+      itemId === 'chew_stand')
       ? variant.primaryHex
       : '#BC8C5B';
 
@@ -97,7 +101,9 @@ export function buildFurnitureModel(
       itemId === 'wooden_seesaw' ||
       itemId === 'mini_bookshelf' ||
       itemId === 'coffee_table' ||
-      itemId === 'record_console')
+      itemId === 'record_console' ||
+      itemId === 'dig_box' ||
+      itemId === 'chew_stand')
       ? variant.secondaryHex
       : darkenHex(primaryWoodHex, 0.72);
 
@@ -1485,6 +1491,196 @@ export function buildFurnitureModel(
       const button = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.025, 14), oakMat);
       button.position.y = 0.44;
       group.add(button);
+      break;
+    }
+
+    case 'sand_bath': {
+      addContactShadow(group, shadowTex, 0.94, 0.94, 0.36);
+      const glazeHex = variant?.primaryHex ?? '#7D9985';
+      const rimHex = variant?.secondaryHex ?? '#EFE6D8';
+      const ceramicMat = new THREE.MeshStandardMaterial({
+        color: glazeHex,
+        roughness: 0.28,
+        metalness: 0.04,
+      });
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: rimHex,
+        roughness: 0.32,
+      });
+      const sandMat = new THREE.MeshStandardMaterial({
+        color: '#E7D3AD',
+        roughness: 0.95,
+      });
+
+      // Outer glazed ceramic basin
+      const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.41, 0.36, 0.2, 28), ceramicMat);
+      basin.position.y = 0.1;
+      group.add(basin);
+
+      // Soft rolled ceramic rim
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.39, 0.036, 10, 28), rimMat);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.2;
+      group.add(rim);
+
+      // Fine golden bathing sand bed + gentle dunes
+      const sandBed = new THREE.Mesh(new THREE.CylinderGeometry(0.365, 0.35, 0.05, 24), sandMat);
+      sandBed.position.y = 0.155;
+      group.add(sandBed);
+
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + 0.4;
+        const dune = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), sandMat);
+        dune.scale.set(1.2, 0.28, 1.0);
+        dune.position.set(Math.cos(a) * 0.14, 0.18, Math.sin(a) * 0.14);
+        group.add(dune);
+      }
+
+      // Clumps group shown progressively as sandBathDirtiness increases
+      const clumps = new THREE.Group();
+      const clumpMat = new THREE.MeshStandardMaterial({ color: '#B39464', roughness: 0.98 });
+      const clumpCoords: Array<[number, number, number]> = [
+        [-0.14, 0.185, 0.08],
+        [0.12, 0.185, -0.11],
+        [0.04, 0.185, 0.16],
+        [-0.17, 0.185, -0.09],
+        [0.18, 0.185, 0.06],
+      ];
+      clumpCoords.forEach(([cx, cy, cz], idx) => {
+        const c = new THREE.Mesh(new THREE.DodecahedronGeometry(0.036 + (idx % 2) * 0.012, 0), clumpMat);
+        c.scale.set(1.1, 0.55, 1.0);
+        c.position.set(cx, cy, cz);
+        clumps.add(c);
+      });
+      clumps.visible = false;
+      group.add(clumps);
+      result.sandClumpsGroup = clumps;
+      break;
+    }
+
+    case 'dig_box': {
+      addContactShadow(group, shadowTex, 1.78, 0.94, 0.38);
+      const wallThick = 0.06;
+      const boxW = 1.62;
+      const boxD = 0.8;
+      const boxH = 0.34;
+
+      // Wooden base & three timber walls
+      const base = new THREE.Mesh(new THREE.BoxGeometry(boxW, 0.05, boxD), darkWoodMat);
+      base.position.y = 0.025;
+      group.add(base);
+
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(boxW, boxH, wallThick), oakMat);
+      backWall.position.set(0, boxH * 0.5 + 0.04, -boxD * 0.5 + wallThick * 0.5);
+      group.add(backWall);
+
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wallThick, boxH, boxD), oakMat);
+      leftWall.position.set(-boxW * 0.5 + wallThick * 0.5, boxH * 0.5 + 0.04, 0);
+      group.add(leftWall);
+
+      const rightWall = new THREE.Mesh(new THREE.BoxGeometry(wallThick, boxH, boxD), oakMat);
+      rightWall.position.set(boxW * 0.5 - wallThick * 0.5, boxH * 0.5 + 0.04, 0);
+      group.add(rightWall);
+
+      // Front low rail + clear acrylic peek panel
+      const frontRail = new THREE.Mesh(new THREE.BoxGeometry(boxW, 0.09, wallThick), oakMat);
+      frontRail.position.set(0, 0.085, boxD * 0.5 - wallThick * 0.5);
+      group.add(frontRail);
+
+      const acrylicMat = new THREE.MeshPhysicalMaterial({
+        color: '#F5FAFC',
+        transparent: true,
+        opacity: 0.32,
+        roughness: 0.12,
+        metalness: 0.02,
+      });
+      const frontPane = new THREE.Mesh(new THREE.BoxGeometry(boxW - 0.12, 0.22, 0.025), acrylicMat);
+      frontPane.position.set(0, 0.24, boxD * 0.5 - wallThick * 0.5);
+      group.add(frontPane);
+
+      // Deep layered paper bedding + fluffy mounds on top
+      const beddingBaseMat = new THREE.MeshStandardMaterial({ color: '#EAE0CE', roughness: 0.96 });
+      const beddingAccentMat = new THREE.MeshStandardMaterial({ color: '#D7CBB6', roughness: 0.96 });
+      const beddingBlock = new THREE.Mesh(
+        new THREE.BoxGeometry(boxW - 0.13, 0.24, boxD - 0.13),
+        beddingBaseMat
+      );
+      beddingBlock.position.y = 0.17;
+      group.add(beddingBlock);
+
+      for (let i = 0; i < 11; i++) {
+        const px = -0.58 + (i / 10) * 1.16;
+        const pz = Math.sin(i * 2.1) * 0.19;
+        const puff = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.12 + (i % 3) * 0.025, 1),
+          i % 3 === 0 ? beddingAccentMat : beddingBaseMat
+        );
+        puff.scale.set(1.15, 0.62, 1.05);
+        puff.position.set(px, 0.3 + (i % 2) * 0.03, pz);
+        group.add(puff);
+      }
+      break;
+    }
+
+    case 'chew_stand': {
+      addContactShadow(group, shadowTex, 0.66, 0.66, 0.34);
+      // Heavy wooden block base with drilled holes
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.28, 0.1, 20), oakMat);
+      base.position.y = 0.05;
+      group.add(base);
+
+      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.05, 16), darkWoodMat);
+      collar.position.y = 0.12;
+      group.add(collar);
+
+      const spraysGroup = new THREE.Group();
+      spraysGroup.position.y = 0.13;
+
+      const stemMat = new THREE.MeshStandardMaterial({ color: '#9C8B5A', roughness: 0.85 });
+      const milletMat = new THREE.MeshStandardMaterial({ color: '#DFAF4F', roughness: 0.78 });
+      const twigMat = new THREE.MeshStandardMaterial({ color: '#7D5436', roughness: 0.9 });
+
+      // 3 upright golden millet sprays
+      const spraySpecs: Array<[number, number, number, number, number]> = [
+        [-0.07, 0.04, 0.14, 0.06, 0.56],
+        [0.06, -0.05, -0.12, 0.08, 0.62],
+        [0.01, 0.07, 0.04, -0.14, 0.52],
+      ];
+      spraySpecs.forEach(([sx, sz, rz, rx, h]) => {
+        const stalk = new THREE.Group();
+        stalk.position.set(sx, 0, sz);
+        stalk.rotation.set(rx, 0, rz);
+
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, h, 7), stemMat);
+        stem.position.y = h * 0.5;
+        stalk.add(stem);
+
+        // Plump millet seed clusters along upper half
+        for (let b = 0; b < 6; b++) {
+          const t = 0.45 + (b / 5) * 0.5;
+          const rad = 0.036 - Math.abs(b - 2.5) * 0.004;
+          const cluster = new THREE.Mesh(new THREE.SphereGeometry(rad, 8, 7), milletMat);
+          cluster.scale.set(1.0, 1.25, 1.0);
+          cluster.position.set(Math.sin(b * 2.3) * 0.014, h * t, Math.cos(b * 2.3) * 0.014);
+          stalk.add(cluster);
+        }
+        spraysGroup.add(stalk);
+      });
+
+      // 2 crisp applewood chew twigs
+      const twigSpecs: Array<[number, number, number, number]> = [
+        [-0.09, -0.06, 0.22, -0.12],
+        [0.09, 0.05, -0.2, 0.14],
+      ];
+      twigSpecs.forEach(([tx, tz, rz, rx]) => {
+        const twig = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.38, 8), twigMat);
+        twig.position.set(tx, 0.18, tz);
+        twig.rotation.set(rx, 0, rz);
+        spraysGroup.add(twig);
+      });
+
+      group.add(spraysGroup);
+      result.chewSpraysGroup = spraysGroup;
       break;
     }
 
