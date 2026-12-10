@@ -147,3 +147,43 @@ export function pickScatterSpots(
 
   return spots;
 }
+
+export type FloorFoodTapAction = 'eat' | 'stash' | 'full';
+
+/**
+ * Picks the closest leftover floor food item to the hamster's current position.
+ */
+export function findNearestFloorFood<T extends { id: string; x: number; z: number }>(
+  items: readonly T[],
+  fromX: number,
+  fromZ: number
+): T | null {
+  if (items.length === 0) return null;
+  let nearest = items[0];
+  let bestDistSq = (nearest.x - fromX) ** 2 + (nearest.z - fromZ) ** 2;
+  for (let i = 1; i < items.length; i++) {
+    const item = items[i];
+    const dSq = (item.x - fromX) ** 2 + (item.z - fromZ) ** 2;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      nearest = item;
+    }
+  }
+  return nearest;
+}
+
+/**
+ * Decides how the hamster should respond when the player taps a leftover food item on the floor:
+ * - Not full (< 99.5 hunger): walk over and eat it.
+ * - Full, has a bed, and house stash has room (< 4): pick it up and stash it in the house.
+ * - Full and stash is full (or no bed): still full, cannot eat or stash.
+ */
+export function decideFloorFoodTapAction(
+  hunger: number,
+  hasBed: boolean,
+  storedHouseFoodCount: number
+): FloorFoodTapAction {
+  if (hunger < 99.5) return 'eat';
+  if (hasBed && storedHouseFoodCount < 4) return 'stash';
+  return 'full';
+}

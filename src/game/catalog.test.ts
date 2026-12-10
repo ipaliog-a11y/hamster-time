@@ -2,13 +2,16 @@ import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'bun:test';
 import {
+  BED_DIRTINESS_SLEEP_TICK,
   CATALOG_BY_ID,
   CATALOG_ITEMS,
   GRID_SIZE,
   applyPetInteraction,
   calculateForageCoins,
   calculateForageMultiplier,
+  calculateNextBedDirtiness,
   calculateTickHappinessDelta,
+  calculateVitalDecayForDayDelta,
   calculateWheelCoins,
   getBreedBehaviorProfile,
   getCircadianActivityProfile,
@@ -239,6 +242,31 @@ describe('Phase 3 living decor roles', () => {
     expect(CATALOG_BY_ID['record_console']?.interactiveRole).toBe('music');
     expect(CATALOG_BY_ID['wooden_loft']?.interactiveRole).toBe('perch');
     expect(CATALOG_BY_ID['cozy_sofa']?.interactiveRole).toBe('perch');
+  });
+});
+
+describe('2-day hunger & thirst decay and nest-only dirtiness buildup', () => {
+  it('drains hunger/thirst from 100 to 0 in exactly 2 in-game days for every dayDurationMinutes setting', () => {
+    for (const dayDurationMinutes of [2, 5, 10]) {
+      const ticksPerTwoDays = Math.round((2 * dayDurationMinutes * 60) / 0.5);
+      const dayDelta = 0.5 / (dayDurationMinutes * 60);
+      let stat = 100;
+      for (let i = 0; i < ticksPerTwoDays; i++) {
+        stat = Math.max(0, stat - calculateVitalDecayForDayDelta(dayDelta));
+      }
+      expect(stat).toBeCloseTo(0, 6);
+    }
+    expect(calculateVitalDecayForDayDelta(1)).toBeCloseTo(50, 6);
+    expect(calculateVitalDecayForDayDelta(0)).toBe(0);
+    expect(calculateVitalDecayForDayDelta(-1)).toBe(0);
+  });
+
+  it('builds nest dirtiness only while the hamster is using the nest at the same rate', () => {
+    expect(BED_DIRTINESS_SLEEP_TICK).toBe(0.16);
+    expect(calculateNextBedDirtiness(20, true, false)).toBe(20);
+    expect(calculateNextBedDirtiness(20, false, true)).toBe(20);
+    expect(calculateNextBedDirtiness(20, true, true)).toBeCloseTo(20.16, 6);
+    expect(calculateNextBedDirtiness(99.95, true, true)).toBe(100);
   });
 });
 

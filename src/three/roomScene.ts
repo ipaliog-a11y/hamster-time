@@ -25,7 +25,9 @@ import {
   SLEEP_PETS_TO_WAKE,
   TOY_TAPS_TO_PLAY,
   ToyInteractiveRole,
+  decideFloorFoodTapAction,
   decideFloorTapReaction,
+  findNearestFloorFood,
   isToyRole,
   pickScatterSpots,
   registerSleepPet,
@@ -109,6 +111,10 @@ export interface RoomEngineCallbacks {
   onWheelThrowComplete?: () => void;
   onFoodStoredInHouse?: (treatId: string) => void;
   onFoodIgnoredOnFloor?: (treatId: string, x: number, z: number) => void;
+  onAteFloorFood?: (foodId: string, treatId: string) => void;
+  onFloorFoodStashed?: (foodId: string, treatId: string) => void;
+  onCleanedFloorFood?: (foodId: string, treatId: string) => void;
+  onFloorFoodStillFull?: () => void;
   onAteHouseStash?: () => void;
   onForageCollected?: (points: number, isGolden: boolean, carrying: number, maxCarry: number) => void;
   onForageBanked?: (bankedPoints: number, count: number) => void;
@@ -305,7 +311,7 @@ export class HamsterRoomEngine {
   private bedStashAlerted = false;
   private longPressTarget: {
     instanceId: string;
-    role: 'water' | 'food' | 'lamp' | 'bed' | 'sand_bath';
+    role: 'water' | 'food' | 'lamp' | 'bed' | 'sand_bath' | 'floor_food';
     startedAt: number;
     fired: boolean;
   } | null = null;
@@ -315,6 +321,11 @@ export class HamsterRoomEngine {
   private ignoredFloorFood: IgnoredFloorFood[] = [];
   private houseStashGroup = new THREE.Group();
   private ignoredFoodGroup = new THREE.Group();
+  private floorFoodMeshes = new Map<string, THREE.Group>();
+  private floorFoodHitBoxes: THREE.Mesh[] = [];
+  private activeFloorFoodId: string | null = null;
+  private activeFloorFoodMode: 'eat' | 'stash' = 'eat';
+  private carryingFloorFoodId: string | null = null;
   private carryingStashTreatId: string | null = null;
 
   // Live stats snapshot for autonomous AI decisions
@@ -342,6 +353,8 @@ export class HamsterRoomEngine {
     | 'pancake_lounge'
     | 'to_treat'
     | 'eating'
+    | 'to_floor_food'
+    | 'eating_floor_food'
     | 'to_stash_treat'
     | 'carry_to_house'
     | 'to_house_snack'
@@ -1477,12 +1490,73 @@ export class HamsterRoomEngine {
 
   private rebuildIgnoredFoodVisuals(): void {
     this.clearGroupChildren(this.ignoredFoodGroup);
+    this.floorFoodMeshes.clear();
+    this.floorFoodHitBoxes = [];
     for (const item of this.ignoredFloorFood) {
+      if (item.id === this.carryingFloorFoodId) continue;
       const mesh = buildTreatMesh(item.treatId);
       mesh.position.set(item.x, 0.06, item.z);
       mesh.rotation.y = (item.x * 7 + item.z * 5) % (Math.PI * 2);
       this.ignoredFoodGroup.add(mesh);
+      this.floorFoodMeshes.set(item.id, mesh);
+
+      const hitBox = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.26, 0.26, 0.34, 10),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitBox.position.set(item.x, 0.17, item.z);
+      hitBox.userData = { floorFoodId: item.id, treatId: item.treatId };
+      this.ignoredFoodGroup.add(hitBox);
+      this.floorFoodHitBoxes.push(hitBox);
     }
+  }
+
+  public commandInteractFloorFood(foodId: string): boolean {
+    if (
+      this.sicknessPhase !== 'none' ||
+      this.aiState === 'wheel_game' ||
+      this.aiState === 'forage_game' ||
+      this.aiState === 'hug'
+    ) {
+      return false;
+    }
+    const item = this.ignoredFloorFood.find((f) => f.id === foodId);
+    if (!item) return false;
+
+    this.spawnFloorTapRing(item.x, item.z);
+    this.spawnParticles(item.x, 0.16, item.z, 'sparkle', 3);
+    cozyAudio.playWoodTap(1.65);
+
+    const hasBed = Boolean(this.findPlacedByRole('bed'));
+    const action = decideFloorFoodTapAction(
+      this.latestStats.hunger,
+      hasBed,
+      this.storedHouseFood.length
+    );
+
+    if (action === 'full') {
+      this.triggerMeerkatAlert(new THREE.Vector3(item.x, 0, item.z), 1.45);
+      cozyAudio.playHappyChirp(1);
+      this.callbacks.onFloorFoodStillFull?.();
+      return false;
+    }
+
+    if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
+      this.callbacks.onSleepChanged(false);
+    }
+    if (this.aiState === 'auto_wheel') {
+      this.hamsterPos.y = 0;
+    }
+    this.hamster.resetRelaxation();
+    this.activeFloorFoodId = item.id;
+    this.activeFloorFoodMode = action;
+    this.aiTarget.set(item.x, 0, item.z);
+    this.clampToRoom(this.aiTarget);
+    this.aiState = 'to_floor_food';
+    this.aiTimer = 10.0;
+    cozyAudio.playHappyChirp(1);
+    return true;
   }
 
   public tossTreat(treatId: string): void {
@@ -2420,6 +2494,22 @@ export class HamsterRoomEngine {
         return;
       }
 
+      // Check for press on leftover floor food (tap to draw attention, long-press to clean)
+      if (this.floorFoodHitBoxes.length > 0) {
+        const floorFoodHits = this.raycaster.intersectObjects(this.floorFoodHitBoxes, false);
+        if (floorFoodHits.length > 0) {
+          const floorFoodId = floorFoodHits[0].object.userData.floorFoodId as string;
+          this.longPressTarget = {
+            instanceId: floorFoodId,
+            role: 'floor_food',
+            startedAt: performance.now(),
+            fired: false,
+          };
+          this.controls.enabled = false;
+          return;
+        }
+      }
+
       // Check for press on water tank / food bowl (long-press to fill), bed (long-press to clean), or lamp (long-press to cycle intensity)
       const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
       const itemHits = this.raycaster.intersectObjects(hitBoxes, false);
@@ -2581,6 +2671,13 @@ export class HamsterRoomEngine {
         this.renderer.domElement.style.cursor = 'grab';
         return;
       }
+      if (this.floorFoodHitBoxes.length > 0) {
+        const floorFoodHits = this.raycaster.intersectObjects(this.floorFoodHitBoxes, false);
+        if (floorFoodHits.length > 0) {
+          this.renderer.domElement.style.cursor = 'pointer';
+          return;
+        }
+      }
       const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
       const itemHits = this.raycaster.intersectObjects(hitBoxes, false);
       if (itemHits.length > 0) {
@@ -2716,6 +2813,15 @@ export class HamsterRoomEngine {
     }
 
     if (this.interactionMode === 'care') {
+      if (this.floorFoodHitBoxes.length > 0) {
+        const floorFoodHits = this.raycaster.intersectObjects(this.floorFoodHitBoxes, false);
+        if (floorFoodHits.length > 0) {
+          const floorFoodId = floorFoodHits[0].object.userData.floorFoodId as string;
+          this.commandInteractFloorFood(floorFoodId);
+          return;
+        }
+      }
+
       let hitSolidOrInteractiveProp = false;
       if (hits.length > 0) {
         const instId = hits[0].object.userData.instanceId as string;
@@ -3565,6 +3671,24 @@ export class HamsterRoomEngine {
       return;
     }
 
+    // 3c. Leftover floor food -> if hungry (especially when bowl/stash are empty), eat leftover food on the floor
+    if (this.ignoredFloorFood.length > 0 && s.hunger < 45) {
+      const nearest = findNearestFloorFood(
+        this.ignoredFloorFood,
+        this.hamsterPos.x,
+        this.hamsterPos.z
+      );
+      if (nearest) {
+        this.activeFloorFoodId = nearest.id;
+        this.activeFloorFoodMode = 'eat';
+        this.aiTarget.set(nearest.x, 0, nearest.z);
+        this.clampToRoom(this.aiTarget);
+        this.aiState = 'to_floor_food';
+        this.aiTimer = 10.0;
+        return;
+      }
+    }
+
     // 4. Autonomous playful & expressive activities!
     const roll = Math.random();
     const wheel = this.findPlacedByRole('wheel');
@@ -4272,12 +4396,18 @@ export class HamsterRoomEngine {
       }
       if (this.aiTimer <= 0) {
         const storedId = this.carryingStashTreatId ?? 'sunflower_seed';
+        const carriedFloorId = this.carryingFloorFoodId;
         this.carryingStashTreatId = null;
+        this.carryingFloorFoodId = null;
         this.hamster.triggerCheekPuff(0);
         this.hamster.triggerHappyHop(0.75);
         cozyAudio.playHappyChirp(2);
         this.spawnParticles(this.hamsterPos.x, 0.35, this.hamsterPos.z, 'sparkle', 4);
-        this.callbacks.onFoodStoredInHouse?.(storedId);
+        if (carriedFloorId) {
+          this.callbacks.onFloorFoodStashed?.(carriedFloorId, storedId);
+        } else {
+          this.callbacks.onFoodStoredInHouse?.(storedId);
+        }
         this.aiState = 'idle';
         this.aiTimer = 1.6;
       }
@@ -4293,6 +4423,87 @@ export class HamsterRoomEngine {
         this.callbacks.onAteHouseStash?.();
         this.aiState = 'idle';
         this.aiTimer = 2.0;
+      }
+    } else if (this.aiState === 'to_floor_food') {
+      const targetItem = this.activeFloorFoodId
+        ? this.ignoredFloorFood.find((f) => f.id === this.activeFloorFoodId) ?? null
+        : null;
+      if (!targetItem) {
+        this.activeFloorFoodId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.2;
+      } else {
+        this.aiTarget.set(targetItem.x, 0, targetItem.z);
+        const reached = this.steerTowardTarget(dt, 1.85);
+        moveSpeed = 1.5;
+        this.hamsterPose = 'walk';
+        this.aiTimer -= dt;
+        if (reached) {
+          if (this.activeFloorFoodMode === 'stash') {
+            const bed = this.findPlacedByRole('bed');
+            if (bed && this.storedHouseFood.length < 4) {
+              this.carryingStashTreatId = targetItem.treatId;
+              this.carryingFloorFoodId = targetItem.id;
+              this.activeFloorFoodId = null;
+              this.rebuildIgnoredFoodVisuals();
+              this.hamster.triggerCheekPuff(0.98, (Math.random() - 0.5) * 0.9);
+              cozyAudio.playWoodTap(1.3);
+              const bp = bed.build.group.position;
+              this.aiTarget.set(bp.x, 0, bp.z + 0.32);
+              this.clampToRoom(this.aiTarget);
+              this.aiState = 'carry_to_house';
+            } else {
+              this.activeFloorFoodId = null;
+              this.aiState = 'idle';
+              this.aiTimer = 1.4;
+            }
+          } else {
+            this.aiState = 'eating_floor_food';
+            this.aiTimer = 1.9;
+            this.hamster.triggerCheekPuff(0.95);
+            this.nibbleSoundTimer = 0.05;
+          }
+        } else if (this.aiTimer <= 0) {
+          this.activeFloorFoodId = null;
+          this.aiState = 'idle';
+          this.aiTimer = 1.4;
+        }
+      }
+    } else if (this.aiState === 'eating_floor_food') {
+      const targetItem = this.activeFloorFoodId
+        ? this.ignoredFloorFood.find((f) => f.id === this.activeFloorFoodId) ?? null
+        : null;
+      if (!targetItem) {
+        this.activeFloorFoodId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.2;
+      } else {
+        this.hamsterPose = 'eat';
+        this.aiTimer -= dt;
+        this.nibbleSoundTimer -= dt;
+        if (this.nibbleSoundTimer <= 0) {
+          this.nibbleSoundTimer = 0.24;
+          cozyAudio.playNibbleCrunch();
+          this.spawnParticles(this.hamsterPos.x, 0.3, this.hamsterPos.z, 'crumb', 2);
+        }
+        const mesh = this.floorFoodMeshes.get(targetItem.id);
+        if (mesh) {
+          const shrink = THREE.MathUtils.clamp(this.aiTimer / 1.9, 0.1, 1);
+          mesh.scale.setScalar(shrink);
+        }
+        if (this.aiTimer <= 0) {
+          const eatenId = targetItem.id;
+          const eatenTreatId = targetItem.treatId;
+          this.activeFloorFoodId = null;
+          this.hamster.triggerCheekPuff(0.25);
+          this.hamster.applyPetImpulse(0, 0, 0.55);
+          this.hamster.triggerHappyHop(0.85);
+          cozyAudio.playHappyChirp(3);
+          this.spawnParticles(this.hamsterPos.x, 0.48, this.hamsterPos.z, 'heart', 3);
+          this.callbacks.onAteFloorFood?.(eatenId, eatenTreatId);
+          this.aiState = 'idle';
+          this.aiTimer = 1.8;
+        }
       }
     } else if (this.aiState === 'to_treat' && this.activeTreatTarget) {
       this.aiTarget.set(
@@ -5325,6 +5536,22 @@ export class HamsterRoomEngine {
         obj.data = { ...obj.data, lampOn: true, lampIntensityStep: nextStep };
         cozyAudio.playWoodTap(1.25 + nextStep * 0.2);
         this.callbacks.onLampUpdated?.(lp.instanceId, true, nextStep, true);
+      }
+    } else if (lp.role === 'floor_food' && heldMs >= 260 && !lp.fired) {
+      lp.fired = true;
+      const item = this.ignoredFloorFood.find((f) => f.id === lp.instanceId);
+      if (item) {
+        this.spawnParticles(item.x, 0.2, item.z, 'sparkle', 5);
+        cozyAudio.playWoodTap(1.65);
+        cozyAudio.playHappyChirp(1);
+        if (this.activeFloorFoodId === item.id) {
+          this.activeFloorFoodId = null;
+          if (this.aiState === 'to_floor_food' || this.aiState === 'eating_floor_food') {
+            this.aiState = 'idle';
+            this.aiTimer = 1.2;
+          }
+        }
+        this.callbacks.onCleanedFloorFood?.(item.id, item.treatId);
       }
     }
   }

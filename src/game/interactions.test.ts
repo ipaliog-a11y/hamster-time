@@ -6,7 +6,9 @@ import {
   POPCORN_MIN_HAPPINESS,
   SLEEP_PETS_TO_WAKE,
   TOY_TAPS_TO_PLAY,
+  decideFloorFoodTapAction,
   decideFloorTapReaction,
+  findNearestFloorFood,
   isFloorCallInterruptibleState,
   isToyRole,
   pickScatterSpots,
@@ -119,5 +121,25 @@ describe('Phase 4 scatter-feed spot picker', () => {
       expect(Math.abs(s.z)).toBeLessThanOrEqual(limit);
       expect(isPointInsideAnyAabb(s.x, s.z, 0.1, aabbs)).toBe(false);
     }
+  });
+});
+
+describe('leftover floor food attention & selection rules', () => {
+  it('picks the nearest leftover floor food item to the hamster', () => {
+    const items = [
+      { id: 'far', x: 2.0, z: 2.0 },
+      { id: 'near', x: -0.2, z: 0.3 },
+      { id: 'mid', x: 1.0, z: -0.5 },
+    ];
+    expect(findNearestFloorFood(items, 0, 0)?.id).toBe('near');
+    expect(findNearestFloorFood([], 0, 0)).toBeNull();
+  });
+
+  it('decides eat when not full, stash when full with house room, and full when stash is maxed', () => {
+    expect(decideFloorFoodTapAction(70, true, 4)).toBe('eat');
+    expect(decideFloorFoodTapAction(99.0, false, 0)).toBe('eat');
+    expect(decideFloorFoodTapAction(100, true, 2)).toBe('stash');
+    expect(decideFloorFoodTapAction(100, true, 4)).toBe('full');
+    expect(decideFloorFoodTapAction(100, false, 0)).toBe('full');
   });
 });

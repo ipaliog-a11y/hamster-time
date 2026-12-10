@@ -34,7 +34,9 @@ import {
   CATALOG_ITEMS,
   applyPetInteraction,
   calculateForageCoins,
+  calculateNextBedDirtiness,
   calculateTickHappinessDelta,
+  calculateVitalDecayForDayDelta,
   calculateWheelCoins,
   getItemVariant,
   pruneExpiredFloorFood,
@@ -586,7 +588,64 @@ export default function App() {
             ],
           }));
           showToast(
-            `${saveRef.current.name} is full & house stash is full (4/4) — extra food fades in 2 days`,
+            `${saveRef.current.name} is full & house stash is full (4/4) — tap to call later or long-press to clean`,
+            'amber'
+          );
+        },
+        onAteFloorFood: (foodId, treatId) => {
+          const item = CATALOG_BY_ID[treatId];
+          const hungerBoost = item?.hungerBoost ?? 18;
+          const happyBoost = item?.happinessBoost ?? 8;
+          const thirstBoost = item?.thirstBoost ?? 0;
+          setSave((prev) => {
+            const exists = prev.ignoredFloorFood.some((f) => f.id === foodId);
+            if (!exists) return prev;
+            return {
+              ...prev,
+              ignoredFloorFood: prev.ignoredFloorFood.filter((f) => f.id !== foodId),
+              stats: {
+                ...prev.stats,
+                hunger: Math.min(100, prev.stats.hunger + hungerBoost),
+                happiness: Math.min(100, prev.stats.happiness + happyBoost),
+                thirst: Math.min(100, prev.stats.thirst + thirstBoost),
+              },
+            };
+          });
+          showToast(
+            `${saveRef.current.name} snacked on a leftover ${item?.name ?? 'treat'} from the floor!`,
+            'sage'
+          );
+        },
+        onFloorFoodStashed: (foodId, treatId) => {
+          const item = CATALOG_BY_ID[treatId];
+          const nextCount = Math.min(4, saveRef.current.storedHouseFood.length + 1);
+          setSave((prev) => ({
+            ...prev,
+            ignoredFloorFood: prev.ignoredFloorFood.filter((f) => f.id !== foodId),
+            storedHouseFood:
+              prev.storedHouseFood.length >= 4
+                ? prev.storedHouseFood
+                : [
+                    ...prev.storedHouseFood,
+                    { id: `stash_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, treatId },
+                  ],
+          }));
+          showToast(
+            `${saveRef.current.name} stashed the leftover ${item?.name ?? 'treat'} in the house (${nextCount}/4)`,
+            'sage'
+          );
+        },
+        onCleanedFloorFood: (foodId, treatId) => {
+          const item = CATALOG_BY_ID[treatId];
+          setSave((prev) => ({
+            ...prev,
+            ignoredFloorFood: prev.ignoredFloorFood.filter((f) => f.id !== foodId),
+          }));
+          showToast(`Cleaned up leftover ${item?.name ?? 'food'} from the floor.`, 'sage');
+        },
+        onFloorFoodStillFull: () => {
+          showToast(
+            `${saveRef.current.name} is still full! Long-press leftover food to clean it up.`,
             'amber'
           );
         },
@@ -793,19 +852,18 @@ export default function App() {
         const nextPlaytimeDays = prev.playtimeDays + dayDelta;
         const nextIgnored = pruneExpiredFloorFood(prev.ignoredFloorFood, nextPlaytimeDays, 2);
 
-        let nextHunger = Math.max(0, s.hunger - (inWheel ? 0.25 : sleeping ? 0.05 : 0.14));
-        let nextThirst = Math.max(0, s.thirst - (inWheel ? 0.35 : sleeping ? 0.06 : 0.18));
+        const vitalDecay = calculateVitalDecayForDayDelta(dayDelta);
+        let nextHunger = Math.max(0, s.hunger - vitalDecay);
+        let nextThirst = Math.max(0, s.thirst - vitalDecay);
         let nextSleepiness = sleeping
           ? Math.max(0, s.sleepiness - 1.35)
           : Math.min(100, s.sleepiness + (inWheel ? 0.45 : 0.12));
 
-        // Bed / house gets dirty over time (slightly faster while sleeping in it)
+        // Bed / house gets dirty only while the hamster is using (sleeping in) it
         const hasBed = prev.placedItems.some(
           (p) => CATALOG_BY_ID[p.itemId]?.interactiveRole === 'bed'
         );
-        let nextBedDirtiness = hasBed
-          ? Math.min(100, prev.bedDirtiness + (sleeping ? 0.16 : 0.08))
-          : prev.bedDirtiness;
+        let nextBedDirtiness = calculateNextBedDirtiness(prev.bedDirtiness, hasBed, sleeping);
 
         const needsLow = nextHunger < 25 || nextThirst < 25 || nextSleepiness > 82;
         const happinessDelta = calculateTickHappinessDelta(

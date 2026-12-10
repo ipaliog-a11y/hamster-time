@@ -952,6 +952,32 @@ export function calculateTickHappinessDelta(
   return sleeping ? 0.08 : -0.05;
 }
 
+export const HUNGER_THIRST_DAYS_TO_EMPTY = 2;
+export const BED_DIRTINESS_SLEEP_TICK = 0.16;
+
+/**
+ * Computes hunger / thirst decay for a given elapsed fraction of an in-game day
+ * so that 100 -> 0 takes exactly 2 in-game days regardless of dayDurationMinutes.
+ */
+export function calculateVitalDecayForDayDelta(dayDelta: number): number {
+  const safeDayDelta = Number.isFinite(dayDelta) && dayDelta > 0 ? dayDelta : 0;
+  return (100 / HUNGER_THIRST_DAYS_TO_EMPTY) * safeDayDelta;
+}
+
+/**
+ * Computes next nest/bed dirtiness for a 500ms tick.
+ * Dirt builds up only while the hamster is actively using (sleeping in) the nest,
+ * at the same 0.16/tick rate as before.
+ */
+export function calculateNextBedDirtiness(
+  currentDirtiness: number,
+  hasBed: boolean,
+  isUsingBed: boolean
+): number {
+  if (!hasBed || !isUsingBed) return currentDirtiness;
+  return Math.min(100, currentDirtiness + BED_DIRTINESS_SLEEP_TICK);
+}
+
 export interface BreedBehaviorProfile {
   /** Multiplier on how fast sustained petting melts into pancake mode */
   pancakeRate: number;
