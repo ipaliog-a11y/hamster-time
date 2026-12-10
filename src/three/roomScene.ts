@@ -12,8 +12,10 @@ import {
 } from '../game/catalog';
 import { cozyAudio } from '../game/audio';
 import {
+  BedOverlayState,
   CameraMode,
   DayDurationMinutes,
+  FoodBowlOverlayState,
   HamsterBreedId,
   HamsterStats,
   IgnoredFloorFood,
@@ -23,6 +25,7 @@ import {
   StoredHouseFood,
   TimeMode,
   WaterTankOverlayState,
+  WheelOverspeedPhase,
 } from '../game/types';
 import {
   FurnitureBuildResult,
@@ -54,6 +57,13 @@ export interface RoomEngineCallbacks {
   ) => void;
   onWaterTankLevelChanged?: (level: number, filling: boolean) => void;
   onWaterTankOverlay?: (overlay: WaterTankOverlayState) => void;
+  onFoodBowlLevelChanged?: (level: number, filling: boolean) => void;
+  onFoodBowlOverlay?: (overlay: FoodBowlOverlayState) => void;
+  onFoodBowlEmptyClick?: () => void;
+  onBedDirtinessChanged?: (dirtiness: number, cleaning: boolean) => void;
+  onBedOverlay?: (overlay: BedOverlayState) => void;
+  onWheelOverspeedPhase?: (phase: WheelOverspeedPhase) => void;
+  onWheelThrowComplete?: () => void;
   onFoodStoredInHouse?: (treatId: string) => void;
   onFoodIgnoredOnFloor?: (treatId: string, x: number, z: number) => void;
   onAteHouseStash?: () => void;
@@ -131,6 +141,8 @@ const _pullDelta = new THREE.Vector3();
 const _camDir = new THREE.Vector3();
 const _normalMatrix = new THREE.Matrix3();
 const _quat = new THREE.Quaternion();
+const _quat2 = new THREE.Quaternion();
+const _quat3 = new THREE.Quaternion();
 const _axis = new THREE.Vector3();
 const _colA = new THREE.Color();
 const _colB = new THREE.Color();
@@ -203,13 +215,21 @@ export class HamsterRoomEngine {
   private lastDayLabel = '';
   private lastNightFlag = false;
 
-  // Water tank capacity, long-press refill & projected overlay state
+  // Water tank, food bowl capacity, bed dirtiness, long-press actions & projected overlays
   private waterTankLevel = 100;
   private waterFillSoundTimer = 0;
   private lastWaterOverlayEmit = 0;
+  private foodBowlLevel = 100;
+  private foodFillSoundTimer = 0;
+  private lastFoodOverlayEmit = 0;
+  private bedDirtiness = 0;
+  private bedCleanSoundTimer = 0;
+  private bedStinkTimer = 0;
+  private lastBedOverlayEmit = 0;
+  private bedDirtGroup = new THREE.Group();
   private longPressTarget: {
     instanceId: string;
-    role: 'water' | 'lamp';
+    role: 'water' | 'food' | 'lamp' | 'bed';
     startedAt: number;
     fired: boolean;
   } | null = null;
@@ -264,6 +284,13 @@ export class HamsterRoomEngine {
   private wheelClickTimer = 0;
   private currentWheelSpeed = 0;
   private wheelAngularVel = 0;
+  private wheelWipeoutPhase: WheelOverspeedPhase = 'none';
+  private wheelRollAngle = -Math.PI / 2;
+  private wheelWipeoutTimer = 0;
+  private wheelThrowVel = new THREE.Vector3();
+  private wheelThrowSpin = new THREE.Vector3();
+  private wheelThrowSettled = false;
+  private wheelThrowNotified = false;
 
   // Seed Rush (Cheek-Stuff Foraging) Mini-Game State
   private forageGroup = new THREE.Group();
@@ -365,6 +392,7 @@ export class HamsterRoomEngine {
     this.scene.add(this.forageGroup);
     this.scene.add(this.houseStashGroup);
     this.scene.add(this.ignoredFoodGroup);
+    this.scene.add(this.bedDirtGroup);
     this.syncPlacedItems(initialPlaced);
 
     this.bindEvents();
@@ -1036,6 +1064,11 @@ export class HamsterRoomEngine {
           build.waterFillMesh.scale.y = Math.max(0.001, this.waterTankLevel / 100);
           build.waterFillMesh.visible = this.waterTankLevel > 1;
         }
+        if (build.foodFillGroup) {
+          const frac = THREE.MathUtils.clamp(this.foodBowlLevel / 100, 0, 1);
+          build.foodFillGroup.scale.set(0.55 + 0.45 * frac, Math.max(0.001, frac), 0.55 + 0.45 * frac);
+          build.foodFillGroup.visible = frac > 0.01;
+        }
         this.placedMap.set(item.instanceId, {
           data: item,
           build,
@@ -1049,6 +1082,7 @@ export class HamsterRoomEngine {
       }
     }
     this.rebuildHouseStashVisuals();
+    this.rebuildBedDirtVisuals();
   }
 
   public setDayDurationMinutes(minutes: DayDurationMinutes): void {
@@ -1058,6 +1092,20 @@ export class HamsterRoomEngine {
   public setWaterTankLevel(level: number): void {
     this.waterTankLevel = THREE.MathUtils.clamp(level, 0, 100);
     this.syncWaterTankMesh();
+  }
+
+  public setFoodBowlLevel(level: number): void {
+    this.foodBowlLevel = THREE.MathUtils.clamp(level, 0, 100);
+    this.syncFoodBowlMesh();
+  }
+
+  public setBedDirtiness(dirtiness: number): void {
+    const prevBucket = Math.floor(this.bedDirtiness / 12);
+    this.bedDirtiness = THREE.MathUtils.clamp(dirtiness, 0, 100);
+    const nextBucket = Math.floor(this.bedDirtiness / 12);
+    if (prevBucket !== nextBucket || this.bedDirtiness <= 0 || this.bedDirtiness >= 70) {
+      this.rebuildBedDirtVisuals();
+    }
   }
 
   public syncFoodState(stored: StoredHouseFood[], ignored: IgnoredFloorFood[]): void {
@@ -1073,6 +1121,61 @@ export class HamsterRoomEngine {
       const frac = THREE.MathUtils.clamp(this.waterTankLevel / 100, 0, 1);
       water.build.waterFillMesh.scale.y = Math.max(0.001, frac);
       water.build.waterFillMesh.visible = frac > 0.01;
+    }
+  }
+
+  private syncFoodBowlMesh(): void {
+    const bowl = this.findPlacedByRole('food');
+    if (bowl?.build.foodFillGroup) {
+      const frac = THREE.MathUtils.clamp(this.foodBowlLevel / 100, 0, 1);
+      bowl.build.foodFillGroup.scale.set(0.55 + 0.45 * frac, Math.max(0.001, frac), 0.55 + 0.45 * frac);
+      bowl.build.foodFillGroup.visible = frac > 0.01;
+    }
+  }
+
+  private rebuildBedDirtVisuals(): void {
+    this.clearGroupChildren(this.bedDirtGroup);
+    const bed = this.findPlacedByRole('bed');
+    if (!bed || this.bedDirtiness < 12) return;
+
+    const bp = bed.build.group.position;
+    const frac = THREE.MathUtils.clamp(this.bedDirtiness / 100, 0, 1);
+    const clumpCount = Math.min(14, Math.max(2, Math.round(frac * 14)));
+    const isSevere = this.bedDirtiness > 70;
+
+    const smudgeMat = new THREE.MeshStandardMaterial({
+      color: isSevere ? '#5C4A33' : '#7C684C',
+      roughness: 0.96,
+      transparent: true,
+      opacity: 0.45 + frac * 0.42,
+      depthWrite: false,
+    });
+    const clumpMat = new THREE.MeshStandardMaterial({
+      color: isSevere ? '#4E3F2B' : '#6F5B40',
+      roughness: 0.95,
+    });
+
+    // Subtle soiled bedding smudge ring around the bed base
+    const ringRadius = 0.48 + frac * 0.16;
+    const smudge = new THREE.Mesh(new THREE.CircleGeometry(ringRadius, 18), smudgeMat);
+    smudge.rotation.x = -Math.PI / 2;
+    smudge.position.set(bp.x, 0.018, bp.z);
+    this.bedDirtGroup.add(smudge);
+
+    // Scattered soiled bedding crumbs & mess clumps around the bed entrance and rim
+    for (let i = 0; i < clumpCount; i++) {
+      const angle = (i * 2.39996) % (Math.PI * 2); // golden angle distribution
+      const rad = 0.24 + ((i * 37) % 100) / 100 * 0.36;
+      const sz = 0.024 + ((i * 19) % 10) * 0.0025 + frac * 0.014;
+      const clump = new THREE.Mesh(new THREE.DodecahedronGeometry(sz, 0), clumpMat);
+      clump.position.set(
+        THREE.MathUtils.clamp(bp.x + Math.cos(angle) * rad, -2.55, 2.55),
+        sz * 0.72,
+        THREE.MathUtils.clamp(bp.z + Math.sin(angle) * rad, -2.55, 2.55)
+      );
+      clump.scale.set(1.25, 0.65, 1.0);
+      clump.rotation.set(i * 0.7, angle, i * 0.4);
+      this.bedDirtGroup.add(clump);
     }
   }
 
@@ -1187,6 +1290,25 @@ export class HamsterRoomEngine {
     return true;
   }
 
+  public commandEatBowl(): boolean {
+    if (this.aiState === 'wheel_game' || this.aiState === 'forage_game' || this.aiState === 'hug') {
+      return false;
+    }
+    const bowl = this.findPlacedByRole('food');
+    if (!bowl || this.foodBowlLevel <= 0.5) {
+      this.callbacks.onFoodBowlEmptyClick?.();
+      return false;
+    }
+    if (this.aiState === 'sleeping') {
+      this.callbacks.onSleepChanged(false);
+    }
+    const p = bowl.build.group.position;
+    this.aiTarget.set(p.x, 0, p.z + 0.52);
+    this.clampToRoom(this.aiTarget);
+    this.aiState = 'to_bowl';
+    return true;
+  }
+
   public commandToggleSleep(): boolean {
     if (this.aiState === 'wheel_game' || this.aiState === 'hug') return false;
     if (this.aiState === 'sleeping' || this.aiState === 'to_bed') {
@@ -1237,14 +1359,33 @@ export class HamsterRoomEngine {
     this.aiState = 'wheel_game';
     this.interactionMode = 'wheel_game';
     this.currentWheelSpeed = 28;
+    this.wheelWipeoutPhase = 'none';
+    this.wheelRollAngle = -Math.PI / 2;
+    this.wheelWipeoutTimer = 0;
+    this.wheelThrowSettled = false;
+    this.wheelThrowNotified = false;
+    this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
     this.placeHamsterInWheel(wheel);
     this.setCameraMode('wheel');
     return true;
   }
 
+  public triggerWheelOverspeed(): void {
+    if (this.aiState !== 'wheel_game' || this.wheelWipeoutPhase !== 'none') return;
+    this.wheelWipeoutPhase = 'rolling';
+    this.wheelRollAngle = -Math.PI / 2;
+    this.wheelWipeoutTimer = 0;
+    this.wheelThrowSettled = false;
+    this.wheelThrowNotified = false;
+    this.wheelAngularVel = Math.max(this.wheelAngularVel, 14.5);
+    cozyAudio.playHappyChirp(3);
+    this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y + 0.45, this.hamsterPos.z, 'sparkle', 5);
+    this.callbacks.onWheelOverspeedPhase?.('rolling');
+  }
+
   public setWheelGameSpeed(speed0to100: number): void {
     this.currentWheelSpeed = THREE.MathUtils.clamp(speed0to100, 0, 100);
-    if (speed0to100 > 55) {
+    if (speed0to100 > 55 && this.wheelWipeoutPhase === 'none') {
       this.spawnParticles(
         this.hamsterPos.x,
         this.hamsterPos.y + 0.55,
@@ -1257,14 +1398,25 @@ export class HamsterRoomEngine {
 
   public exitWheelGame(): void {
     if (this.aiState !== 'wheel_game') return;
+    const wasThrown = this.wheelWipeoutPhase === 'thrown';
     this.aiState = 'idle';
     this.interactionMode = 'care';
     this.currentWheelSpeed = 0;
-    const wheel = this.findPlacedByRole('wheel');
-    if (wheel) {
-      this.placeHamsterExitingWheel(wheel);
+    this.wheelWipeoutPhase = 'none';
+    this.wheelWipeoutTimer = 0;
+    this.wheelThrowSettled = false;
+    this.wheelThrowNotified = false;
+    this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+    if (!wasThrown) {
+      const wheel = this.findPlacedByRole('wheel');
+      if (wheel) {
+        this.placeHamsterExitingWheel(wheel);
+      } else {
+        this.hamsterPos.set(0.3, 0, 0.4);
+      }
     } else {
-      this.hamsterPos.set(0.3, 0, 0.4);
+      this.hamsterPos.y = 0;
+      this.clampToRoom(this.hamsterPos);
     }
     this.hamster.applyPetImpulse(0, 0, 0.7);
     this.setCameraMode('room');
@@ -1759,13 +1911,13 @@ export class HamsterRoomEngine {
         return;
       }
 
-      // Check for press on water tank (long-press to fill) or lamp (long-press to cycle intensity)
+      // Check for press on water tank / food bowl (long-press to fill), bed (long-press to clean), or lamp (long-press to cycle intensity)
       const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
       const itemHits = this.raycaster.intersectObjects(hitBoxes, false);
       if (itemHits.length > 0) {
         const role = itemHits[0].object.userData.interactiveRole as string;
         const instId = itemHits[0].object.userData.instanceId as string;
-        if (role === 'water' || role === 'lamp') {
+        if (role === 'water' || role === 'food' || role === 'lamp' || role === 'bed') {
           this.longPressTarget = {
             instanceId: instId,
             role,
@@ -1924,6 +2076,10 @@ export class HamsterRoomEngine {
       if (activeLongPress.fired) {
         if (activeLongPress.role === 'water') {
           this.callbacks.onWaterTankLevelChanged?.(Math.round(this.waterTankLevel), false);
+        } else if (activeLongPress.role === 'food') {
+          this.callbacks.onFoodBowlLevelChanged?.(Math.round(this.foodBowlLevel), false);
+        } else if (activeLongPress.role === 'bed') {
+          this.callbacks.onBedDirtinessChanged?.(Math.round(this.bedDirtiness), false);
         }
         return;
       }
@@ -2017,6 +2173,8 @@ export class HamsterRoomEngine {
         this.callbacks.onClickedWheel();
       } else if (role === 'water') {
         this.commandDrink();
+      } else if (role === 'food') {
+        this.commandEatBowl();
       } else if (role === 'bed') {
         this.commandToggleSleep();
       } else if (role === 'lamp') {
@@ -2405,8 +2563,14 @@ export class HamsterRoomEngine {
     for (const entry of this.placedMap.values()) {
       if (entry.build.wheelDrum) {
         if (this.aiState === 'wheel_game') {
-          const targetVel = (this.currentWheelSpeed / 100) * 14.5;
-          this.wheelAngularVel = THREE.MathUtils.damp(this.wheelAngularVel, targetVel, 6, dt);
+          const targetVel =
+            this.wheelWipeoutPhase === 'rolling'
+              ? 16.5
+              : this.wheelWipeoutPhase === 'thrown'
+              ? 0
+              : (this.currentWheelSpeed / 100) * 14.5;
+          const dampK = this.wheelWipeoutPhase === 'thrown' ? 1.8 : 6;
+          this.wheelAngularVel = THREE.MathUtils.damp(this.wheelAngularVel, targetVel, dampK, dt);
         } else if (this.aiState === 'auto_wheel') {
           const targetVel = 8.4 + Math.sin(this.clock.elapsedTime * 1.8) * 1.6;
           this.wheelAngularVel = THREE.MathUtils.damp(this.wheelAngularVel, targetVel, 4.5, dt);
@@ -2507,7 +2671,7 @@ export class HamsterRoomEngine {
 
     // 3b. Hunger check -> trot to ceramic food bowl for a cozy grain snack
     const bowl = this.findPlacedByRole('food');
-    if (bowl && s.hunger < (auto ? 78 : 56)) {
+    if (bowl && this.foodBowlLevel > 0.5 && s.hunger < (auto ? 78 : 56)) {
       const p = bowl.build.group.position;
       this.aiTarget.set(p.x, 0, p.z + 0.42);
       this.clampToRoom(this.aiTarget);
@@ -2567,12 +2731,118 @@ export class HamsterRoomEngine {
 
     if (this.aiState === 'wheel_game') {
       const wheel = this.findPlacedByRole('wheel');
+
+      if (this.wheelWipeoutPhase === 'rolling' && wheel) {
+        this.wheelWipeoutTimer += dt;
+        this.wheelRollAngle -= this.wheelAngularVel * dt;
+
+        const wp = wheel.build.group.position;
+        const rotY = wheel.build.group.rotation.y;
+        const cosY = Math.cos(rotY);
+        const sinY = Math.sin(rotY);
+        const r = 0.66;
+        const lx = r * Math.cos(this.wheelRollAngle);
+        const ly = 0.88 + r * Math.sin(this.wheelRollAngle);
+        const lz = 0.06 + Math.min(0.22, this.wheelWipeoutTimer * 0.16);
+
+        this.hamsterPos.set(
+          wp.x + lx * cosY + lz * sinY,
+          ly,
+          wp.z - lx * sinY + lz * cosY
+        );
+        this.hamster.root.position.copy(this.hamsterPos);
+
+        const deltaAngle = this.wheelRollAngle + Math.PI / 2;
+        _quat.setFromAxisAngle(_axis.set(0, 1, 0), rotY);
+        _quat2.setFromAxisAngle(_axis.set(0, 0, 1), deltaAngle);
+        _quat3.setFromAxisAngle(_axis.set(0, 1, 0), Math.PI / 2);
+        this.hamster.root.quaternion.copy(_quat).multiply(_quat2).multiply(_quat3);
+
+        if (Math.random() < 0.25) {
+          this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y, this.hamsterPos.z, 'sparkle', 1);
+        }
+        this.hamsterPose = 'wheel_run';
+        this.hamster.update(dt, 'wheel_run', 0, 1.0);
+
+        if (this.wheelWipeoutTimer >= 1.15) {
+          this.wheelWipeoutPhase = 'thrown';
+          this.wheelWipeoutTimer = 0;
+          const localZVel = 2.4;
+          const localXVel = -Math.sin(this.wheelRollAngle) * 1.45;
+          this.wheelThrowVel.set(
+            localXVel * cosY + localZVel * sinY,
+            2.65,
+            -localXVel * sinY + localZVel * cosY
+          );
+          this.wheelThrowSpin.set(6.5, 4.2, -8.0);
+          cozyAudio.playTossPop();
+          cozyAudio.playHappyChirp(2);
+          this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y, this.hamsterPos.z, 'sparkle', 6);
+          this.callbacks.onWheelOverspeedPhase?.('thrown');
+        }
+        return;
+      }
+
+      if (this.wheelWipeoutPhase === 'thrown') {
+        this.wheelWipeoutTimer += dt;
+        const wallLim = GRID_SIZE / 2 - 0.38;
+
+        if (!this.wheelThrowSettled) {
+          this.wheelThrowVel.y -= 11.8 * dt;
+          this.hamsterPos.addScaledVector(this.wheelThrowVel, dt);
+
+          _quat.setFromAxisAngle(_axis.set(1, 0, 0), this.wheelThrowSpin.x * dt);
+          _quat2.setFromAxisAngle(_axis.set(0, 0, 1), this.wheelThrowSpin.z * dt);
+          this.hamster.root.quaternion.premultiply(_quat).premultiply(_quat2);
+
+          if (Math.abs(this.hamsterPos.x) > wallLim) {
+            this.hamsterPos.x = Math.sign(this.hamsterPos.x) * wallLim;
+            this.wheelThrowVel.x *= -0.45;
+          }
+          if (Math.abs(this.hamsterPos.z) > wallLim) {
+            this.hamsterPos.z = Math.sign(this.hamsterPos.z) * wallLim;
+            this.wheelThrowVel.z *= -0.45;
+          }
+
+          if (this.hamsterPos.y <= 0) {
+            this.hamsterPos.y = 0;
+            if (Math.abs(this.wheelThrowVel.y) > 0.85) {
+              this.wheelThrowVel.y = -this.wheelThrowVel.y * 0.36;
+              this.wheelThrowVel.x *= 0.52;
+              this.wheelThrowVel.z *= 0.52;
+              this.wheelThrowSpin.multiplyScalar(0.45);
+              cozyAudio.playWoodTap(0.9);
+              this.spawnParticles(this.hamsterPos.x, 0.12, this.hamsterPos.z, 'crumb', 4);
+            } else {
+              this.wheelThrowSettled = true;
+              this.wheelThrowVel.set(0, 0, 0);
+              this.hamster.triggerHappyHop(0.45);
+              cozyAudio.playWoodTap(1.1);
+            }
+          }
+        } else {
+          // Smoothly right the hamster upright on the floor
+          _quat.setFromAxisAngle(_axis.set(0, 1, 0), this.hamsterYaw);
+          this.hamster.root.quaternion.slerp(_quat, 1 - Math.exp(-9 * dt));
+          if (this.wheelWipeoutTimer >= 1.35 && !this.wheelThrowNotified) {
+            this.wheelThrowNotified = true;
+            this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+            this.callbacks.onWheelThrowComplete?.();
+          }
+        }
+
+        this.hamster.root.position.copy(this.hamsterPos);
+        this.hamsterPose = this.wheelThrowSettled ? 'idle' : 'wheel_run';
+        this.hamster.update(dt, this.hamsterPose, 0, this.wheelThrowSettled ? 0 : 0.7);
+        return;
+      }
+
       if (wheel) {
         this.placeHamsterInWheel(wheel);
       }
       this.hamsterPose = 'wheel_run';
       this.hamster.root.position.copy(this.hamsterPos);
-      this.hamster.root.rotation.y = this.hamsterYaw;
+      this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
       this.hamster.update(dt, 'wheel_run', 0, this.currentWheelSpeed / 100);
       return;
     }
@@ -2808,6 +3078,9 @@ export class HamsterRoomEngine {
         this.spawnParticles(this.hamsterPos.x, 0.3, this.hamsterPos.z, 'crumb', 1);
       }
       if (this.aiTimer <= 0) {
+        this.foodBowlLevel = Math.max(0, this.foodBowlLevel - 20);
+        this.syncFoodBowlMesh();
+        this.callbacks.onFoodBowlLevelChanged?.(Math.round(this.foodBowlLevel), false);
         this.hamster.triggerCheekPuff(0.15);
         this.callbacks.onBowlSnackEaten();
         this.aiState = 'idle';
@@ -2997,6 +3270,9 @@ export class HamsterRoomEngine {
     if (this.cameraMode === 'hamster' && !this.isPettingDrag && !this.isPullSqueezeDrag) {
       this.camGoalTarget.set(this.hamsterPos.x, 0.36, this.hamsterPos.z);
       this.controls.target.lerp(this.camGoalTarget, 1 - Math.exp(-5 * dt));
+    } else if (this.aiState === 'wheel_game' && this.wheelWipeoutPhase === 'thrown') {
+      this.camGoalTarget.set(this.hamsterPos.x, Math.max(0.28, this.hamsterPos.y + 0.2), this.hamsterPos.z);
+      this.controls.target.lerp(this.camGoalTarget, 1 - Math.exp(-6.5 * dt));
     }
 
     if (this.cameraTransitionActive) {
@@ -3059,6 +3335,47 @@ export class HamsterRoomEngine {
         }
         this.callbacks.onWaterTankLevelChanged?.(Math.round(this.waterTankLevel), true);
       }
+    } else if (lp.role === 'food' && heldMs >= 260) {
+      lp.fired = true;
+      if (this.foodBowlLevel < 100) {
+        this.foodBowlLevel = Math.min(100, this.foodBowlLevel + 48 * dt);
+        this.syncFoodBowlMesh();
+        this.foodFillSoundTimer -= dt;
+        if (this.foodFillSoundTimer <= 0) {
+          this.foodFillSoundTimer = 0.22;
+          cozyAudio.playWoodTap(1.35);
+          const bowl = this.findPlacedByRole('food');
+          if (bowl) {
+            const p = bowl.build.group.position;
+            this.spawnParticles(p.x, 0.34, p.z, 'crumb', 2);
+          }
+        }
+        this.callbacks.onFoodBowlLevelChanged?.(Math.round(this.foodBowlLevel), true);
+      }
+    } else if (lp.role === 'bed' && heldMs >= 260) {
+      lp.fired = true;
+      if (this.bedDirtiness > 0) {
+        const prevBucket = Math.floor(this.bedDirtiness / 12);
+        this.bedDirtiness = Math.max(0, this.bedDirtiness - 55 * dt);
+        const nextBucket = Math.floor(this.bedDirtiness / 12);
+        if (prevBucket !== nextBucket || this.bedDirtiness <= 0) {
+          this.rebuildBedDirtVisuals();
+        }
+        this.bedCleanSoundTimer -= dt;
+        if (this.bedCleanSoundTimer <= 0) {
+          this.bedCleanSoundTimer = 0.24;
+          cozyAudio.playWoodTap(1.65);
+          const bed = this.findPlacedByRole('bed');
+          if (bed) {
+            const p = bed.build.group.position;
+            this.spawnParticles(p.x, 0.42, p.z, 'sparkle', 3);
+          }
+        }
+        if (this.bedDirtiness <= 0) {
+          cozyAudio.playHappyChirp(2);
+        }
+        this.callbacks.onBedDirtinessChanged?.(Math.round(this.bedDirtiness), true);
+      }
     } else if (lp.role === 'lamp' && heldMs >= 420 && !lp.fired) {
       lp.fired = true;
       const obj = this.placedMap.get(lp.instanceId);
@@ -3069,6 +3386,18 @@ export class HamsterRoomEngine {
         cozyAudio.playWoodTap(1.25 + nextStep * 0.2);
         this.callbacks.onLampUpdated?.(lp.instanceId, true, nextStep, true);
       }
+    }
+  }
+
+  private updateBedDirtParticles(dt: number): void {
+    if (this.bedDirtiness <= 70) return;
+    const bed = this.findPlacedByRole('bed');
+    if (!bed) return;
+    this.bedStinkTimer -= dt;
+    if (this.bedStinkTimer <= 0) {
+      this.bedStinkTimer = 1.1;
+      const p = bed.build.group.position;
+      this.spawnParticles(p.x, 0.42, p.z, 'crumb', 1);
     }
   }
 
@@ -3108,6 +3437,84 @@ export class HamsterRoomEngine {
     });
   }
 
+  private emitFoodBowlOverlay(): void {
+    if (!this.callbacks.onFoodBowlOverlay) return;
+    const now = performance.now();
+    if (now - this.lastFoodOverlayEmit < 65) return;
+    this.lastFoodOverlayEmit = now;
+
+    const bowl = this.findPlacedByRole('food');
+    if (!bowl || this.interactionMode === 'hug' || this.interactionMode === 'wheel_game') {
+      this.callbacks.onFoodBowlOverlay({
+        visible: false,
+        x: 0,
+        y: 0,
+        level: Math.round(this.foodBowlLevel),
+        filling: false,
+      });
+      return;
+    }
+
+    const p = bowl.build.group.position;
+    _v1.set(p.x + 0.32, 0.34, p.z + 0.04);
+    _v1.project(this.camera);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const sx = (_v1.x * 0.5 + 0.5) * w;
+    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
+
+    this.callbacks.onFoodBowlOverlay({
+      visible,
+      x: sx,
+      y: sy,
+      level: Math.round(this.foodBowlLevel),
+      filling: Boolean(this.longPressTarget?.role === 'food' && this.longPressTarget.fired),
+    });
+  }
+
+  private emitBedOverlay(): void {
+    if (!this.callbacks.onBedOverlay) return;
+    const now = performance.now();
+    if (now - this.lastBedOverlayEmit < 65) return;
+    this.lastBedOverlayEmit = now;
+
+    const bed = this.findPlacedByRole('bed');
+    const cleaning = Boolean(this.longPressTarget?.role === 'bed' && this.longPressTarget.fired);
+    if (
+      !bed ||
+      this.interactionMode === 'hug' ||
+      this.interactionMode === 'wheel_game' ||
+      (this.bedDirtiness < 20 && !cleaning)
+    ) {
+      this.callbacks.onBedOverlay({
+        visible: false,
+        x: 0,
+        y: 0,
+        dirtiness: Math.round(this.bedDirtiness),
+        cleaning: false,
+      });
+      return;
+    }
+
+    const p = bed.build.group.position;
+    _v1.set(p.x + 0.42, 0.58, p.z + 0.08);
+    _v1.project(this.camera);
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const sx = (_v1.x * 0.5 + 0.5) * w;
+    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
+
+    this.callbacks.onBedOverlay({
+      visible,
+      x: sx,
+      y: sy,
+      dirtiness: Math.round(this.bedDirtiness),
+      cleaning,
+    });
+  }
+
   private tick = (): void => {
     if (this.disposed) return;
     const dt = Math.min(this.clock.getDelta(), 0.08);
@@ -3117,9 +3524,12 @@ export class HamsterRoomEngine {
     this.updatePhysicsTreats(dt);
     this.updateInteractiveToys(dt);
     this.updateHamsterAI(dt);
+    this.updateBedDirtParticles(dt);
     this.updateParticles(dt);
     this.updateCameraFollow(dt);
     this.emitWaterTankOverlay();
+    this.emitFoodBowlOverlay();
+    this.emitBedOverlay();
 
     this.renderer.render(this.scene, this.camera);
 
@@ -3202,6 +3612,7 @@ export class HamsterRoomEngine {
     this.clearForageArena();
     this.clearGroupChildren(this.houseStashGroup);
     this.clearGroupChildren(this.ignoredFoodGroup);
+    this.clearGroupChildren(this.bedDirtGroup);
     for (const entry of this.placedMap.values()) {
       this.disposeObject3D(entry.build.group);
     }

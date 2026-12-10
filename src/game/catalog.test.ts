@@ -5,8 +5,10 @@ import {
   CATALOG_BY_ID,
   CATALOG_ITEMS,
   GRID_SIZE,
+  applyPetInteraction,
   calculateForageCoins,
   calculateForageMultiplier,
+  calculateTickHappinessDelta,
   calculateWheelCoins,
   getItemFootprint,
   getItemVariant,
@@ -133,3 +135,55 @@ describe('food expiration & lamp intensity helpers', () => {
     expect(lampIntensityFromStep(undefined)).toBe(1.0);
   });
 });
+
+describe('petting coin cap & over-petting sleepiness', () => {
+  it('awards +3 coins every 3rd pet while happiness is below 100%', () => {
+    const base = { happiness: 80, hunger: 75, thirst: 75, sleepiness: 20 };
+    const r1 = applyPetInteraction(base, 0, false);
+    expect(r1.coinsEarned).toBe(0);
+    expect(r1.wasOverPetted).toBe(false);
+    expect(r1.nextStats.happiness).toBeCloseTo(84.5);
+    expect(r1.nextStats.sleepiness).toBe(20);
+
+    const r2 = applyPetInteraction(r1.nextStats, r1.nextPetCoinCounter, false);
+    expect(r2.coinsEarned).toBe(0);
+
+    const r3 = applyPetInteraction(r2.nextStats, r2.nextPetCoinCounter, false);
+    expect(r3.coinsEarned).toBe(3);
+    expect(r3.nextPetCoinCounter).toBe(3);
+  });
+
+  it('stops earning coins at 100% happiness and adds +1% sleepiness per over-pet', () => {
+    const maxHappy = { happiness: 100, hunger: 80, thirst: 80, sleepiness: 25 };
+    const r1 = applyPetInteraction(maxHappy, 2, false);
+    expect(r1.wasOverPetted).toBe(true);
+    expect(r1.coinsEarned).toBe(0);
+    expect(r1.nextPetCoinCounter).toBe(2);
+    expect(r1.nextStats.happiness).toBe(100);
+    expect(r1.nextStats.sleepiness).toBe(26);
+
+    const r2 = applyPetInteraction(r1.nextStats, r1.nextPetCoinCounter, false);
+    expect(r2.coinsEarned).toBe(0);
+    expect(r2.nextStats.sleepiness).toBe(27);
+  });
+
+  it('clamps over-petting sleepiness at 100', () => {
+    const exhausted = { happiness: 100, hunger: 80, thirst: 80, sleepiness: 99.5 };
+    const res = applyPetInteraction(exhausted, 0, false);
+    expect(res.nextStats.sleepiness).toBe(100);
+    expect(res.coinsEarned).toBe(0);
+  });
+});
+
+describe('dirty bed sleep happiness penalty', () => {
+  it('increases happiness when sleeping in a clean bed (<= 70% dirty)', () => {
+    expect(calculateTickHappinessDelta(true, false, 0)).toBeGreaterThan(0);
+    expect(calculateTickHappinessDelta(true, false, 70)).toBeGreaterThan(0);
+  });
+
+  it('drops happiness when sleeping in a bed over 70% dirty', () => {
+    expect(calculateTickHappinessDelta(true, false, 71)).toBeLessThan(0);
+    expect(calculateTickHappinessDelta(true, false, 95)).toBeLessThan(0);
+  });
+});
+

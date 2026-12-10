@@ -43,6 +43,8 @@ describe('storage persistence & migration', () => {
     save.dayDurationMinutes = 2;
     save.playtimeDays = 3.5;
     save.waterTankLevel = 42;
+    save.foodBowlLevel = 65;
+    save.bedDirtiness = 78;
     save.ownedWallpapers = ['wp_sage_stripe'];
     saveGameData(save);
 
@@ -53,6 +55,8 @@ describe('storage persistence & migration', () => {
     expect(loaded.dayDurationMinutes).toBe(2);
     expect(loaded.playtimeDays).toBe(3.5);
     expect(loaded.waterTankLevel).toBe(42);
+    expect(loaded.foodBowlLevel).toBe(65);
+    expect(loaded.bedDirtiness).toBe(78);
     expect(loaded.ownedWallpapers).toContain('wp_oat_linen');
     expect(loaded.ownedWallpapers).toContain('wp_sage_stripe');
   });

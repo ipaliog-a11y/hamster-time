@@ -17,19 +17,24 @@ import { StatusHud } from './components/StatusHud';
 import { WheelMiniGameHud } from './components/WheelMiniGameHud';
 import { cozyAudio } from './game/audio';
 import {
+  BED_DIRTY_HAPPINESS_THRESHOLD,
   CATALOG_BY_ID,
   CATALOG_ITEMS,
+  applyPetInteraction,
   calculateForageCoins,
+  calculateTickHappinessDelta,
   calculateWheelCoins,
   getItemVariant,
   pruneExpiredFloorFood,
 } from './game/catalog';
 import { loadGameSave, resetGameSave, saveGameData } from './game/storage';
 import {
+  BedOverlayState,
   CameraMode,
   CatalogItem,
   DayDurationMinutes,
   FloatingToast,
+  FoodBowlOverlayState,
   ForageGameState,
   GameSaveData,
   HamsterBreedId,
@@ -51,6 +56,8 @@ const INITIAL_WHEEL_STATE: WheelGameState = {
   speed: 0,
   distanceMeters: 0,
   sweetSpotHits: 0,
+  overspeedPhase: 'none',
+  wipedOut: false,
   finished: false,
   coinsEarned: 0,
 };
@@ -85,6 +92,20 @@ export default function App() {
     level: save.waterTankLevel,
     filling: false,
   });
+  const [foodOverlay, setFoodOverlay] = useState<FoodBowlOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    level: save.foodBowlLevel,
+    filling: false,
+  });
+  const [bedOverlay, setBedOverlay] = useState<BedOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    dirtiness: save.bedDirtiness,
+    cleaning: false,
+  });
 
   // Decorate mode state
   const [placingItemId, setPlacingItemId] = useState<string | null>(null);
@@ -104,6 +125,8 @@ export default function App() {
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<HamsterRoomEngine | null>(null);
   const petCoinCounterRef = useRef(0);
+  const overPetCounterRef = useRef(0);
+  const wheelOverspeedMeterRef = useRef(0);
   const saveRef = useRef(save);
   saveRef.current = save;
   const wheelGameRef = useRef(wheelGame);
@@ -139,6 +162,8 @@ export default function App() {
     save.bestForageScore,
     save.dayDurationMinutes,
     save.waterTankLevel,
+    save.foodBowlLevel,
+    save.bedDirtiness,
     save.storedHouseFood,
     save.ignoredFloorFood,
     save.activeWallpaper,
@@ -195,21 +220,32 @@ export default function App() {
       initial.placedItems,
       {
         onPetted: () => {
-          const isAuto = saveRef.current.autoCare;
-          petCoinCounterRef.current += 1;
-          const awardCoin = !isAuto && petCoinCounterRef.current % 3 === 0;
+          const outcome = applyPetInteraction(
+            saveRef.current.stats,
+            petCoinCounterRef.current,
+            saveRef.current.autoCare
+          );
+          petCoinCounterRef.current = outcome.nextPetCoinCounter;
           setSave((prev) => ({
             ...prev,
-            coins: prev.coins + (awardCoin ? 3 : 0),
+            coins: prev.coins + outcome.coinsEarned,
             petStreak: prev.petStreak + 1,
-            stats: {
-              ...prev.stats,
-              happiness: Math.min(100, prev.stats.happiness + 4.5),
-            },
+            stats: outcome.nextStats,
           }));
-          if (awardCoin) {
-            cozyAudio.playCoinChime(false);
-            showToast('+3 Sunflower Coins from happy petting!', 'amber');
+          if (outcome.wasOverPetted) {
+            overPetCounterRef.current += 1;
+            if (overPetCounterRef.current === 1 || overPetCounterRef.current % 5 === 0) {
+              showToast(
+                `${saveRef.current.name} is at 100% happiness — extra pets add sleepiness!`,
+                'sky'
+              );
+            }
+          } else {
+            overPetCounterRef.current = 0;
+            if (outcome.coinsEarned > 0) {
+              cozyAudio.playCoinChime(false);
+              showToast('+3 Sunflower Coins from happy petting!', 'amber');
+            }
           }
         },
         onTreatEaten: (treatId) => {
@@ -264,6 +300,12 @@ export default function App() {
         },
         onSleepChanged: (sleeping) => {
           setIsSleeping(sleeping);
+          if (sleeping && saveRef.current.bedDirtiness > BED_DIRTY_HAPPINESS_THRESHOLD) {
+            showToast(
+              `${saveRef.current.name}'s bed is dirty (${Math.round(saveRef.current.bedDirtiness)}%)! Long-press to clean.`,
+              'berry'
+            );
+          }
         },
         onAutonomousWheelComplete: () => {
           setSave((prev) => ({
@@ -303,6 +345,70 @@ export default function App() {
         },
         onWaterTankOverlay: (overlay) => {
           setWaterOverlay(overlay);
+        },
+        onFoodBowlLevelChanged: (level, filling) => {
+          setSave((prev) =>
+            Math.round(prev.foodBowlLevel) === level ? prev : { ...prev, foodBowlLevel: level }
+          );
+          if (!filling && level <= 0) {
+            showToast('Food bowl is empty! Long-press the bowl to refill.', 'amber');
+          }
+        },
+        onFoodBowlOverlay: (overlay) => {
+          setFoodOverlay(overlay);
+        },
+        onFoodBowlEmptyClick: () => {
+          showToast('Food bowl is empty! Long-press the bowl to refill.', 'amber');
+        },
+        onBedDirtinessChanged: (dirtiness, cleaning) => {
+          setSave((prev) =>
+            Math.round(prev.bedDirtiness) === dirtiness ? prev : { ...prev, bedDirtiness: dirtiness }
+          );
+          if (!cleaning && dirtiness <= 0) {
+            showToast(`${saveRef.current.name}'s bed is sparkling clean!`, 'sage');
+          }
+        },
+        onBedOverlay: (overlay) => {
+          setBedOverlay(overlay);
+        },
+        onWheelOverspeedPhase: (phase) => {
+          const prev = wheelGameRef.current;
+          if (!prev.active || prev.finished) return;
+          const nextState: WheelGameState = {
+            ...prev,
+            overspeedPhase: phase,
+          };
+          wheelGameRef.current = nextState;
+          setWheelGame(nextState);
+        },
+        onWheelThrowComplete: () => {
+          const prev = wheelGameRef.current;
+          if (!prev.active || prev.finished) return;
+          const coinsEarned = calculateWheelCoins(
+            prev.distanceMeters,
+            prev.sweetSpotHits,
+            saveRef.current.autoCare
+          );
+          if (coinsEarned > 0) cozyAudio.playCoinChime(false);
+          const finishedState: WheelGameState = {
+            ...prev,
+            speed: 0,
+            wipedOut: true,
+            finished: true,
+            coinsEarned,
+          };
+          wheelGameRef.current = finishedState;
+          setWheelGame(finishedState);
+          setSave((s) => ({
+            ...s,
+            coins: s.coins + coinsEarned,
+            bestWheelDistance: Math.max(s.bestWheelDistance, prev.distanceMeters),
+            stats: {
+              ...s.stats,
+              happiness: Math.min(100, s.stats.happiness + 8),
+              sleepiness: Math.min(100, s.stats.sleepiness + 12),
+            },
+          }));
         },
         onFoodStoredInHouse: (treatId) => {
           const item = CATALOG_BY_ID[treatId];
@@ -435,6 +541,8 @@ export default function App() {
     engine.setDayDurationMinutes(initial.dayDurationMinutes);
     engine.setLightingSettings(initial.lighting);
     engine.setWaterTankLevel(initial.waterTankLevel);
+    engine.setFoodBowlLevel(initial.foodBowlLevel);
+    engine.setBedDirtiness(initial.bedDirtiness);
     engine.syncFoodState(initial.storedHouseFood, initial.ignoredFloorFood);
     engine.updateStatsSnapshot(initial.stats, initial.autoCare);
     engineRef.current = engine;
@@ -483,6 +591,14 @@ export default function App() {
   }, [save.waterTankLevel]);
 
   useEffect(() => {
+    engineRef.current?.setFoodBowlLevel(save.foodBowlLevel);
+  }, [save.foodBowlLevel]);
+
+  useEffect(() => {
+    engineRef.current?.setBedDirtiness(save.bedDirtiness);
+  }, [save.bedDirtiness]);
+
+  useEffect(() => {
     engineRef.current?.syncFoodState(save.storedHouseFood, save.ignoredFloorFood);
   }, [save.storedHouseFood, save.ignoredFloorFood]);
 
@@ -490,7 +606,7 @@ export default function App() {
     engineRef.current?.updateStatsSnapshot(save.stats, save.autoCare);
   }, [save.stats, save.autoCare]);
 
-  // Real-time condition bars, playtime day counter & 2-day ignored food cleanup (every 500ms)
+  // Real-time condition bars, playtime day counter, bed dirtiness & 2-day ignored food cleanup (every 500ms)
   useEffect(() => {
     if (!save.adopted) return;
     const interval = window.setInterval(() => {
@@ -509,11 +625,21 @@ export default function App() {
           ? Math.max(0, s.sleepiness - 1.35)
           : Math.min(100, s.sleepiness + (inWheel ? 0.45 : 0.12));
 
-        const needsLow = nextHunger < 25 || nextThirst < 25 || nextSleepiness > 82;
-        let nextHappiness = Math.max(
-          0,
-          Math.min(100, s.happiness + (needsLow ? -0.22 : sleeping ? 0.08 : -0.05))
+        // Bed / house gets dirty over time (slightly faster while sleeping in it)
+        const hasBed = prev.placedItems.some(
+          (p) => CATALOG_BY_ID[p.itemId]?.interactiveRole === 'bed'
         );
+        let nextBedDirtiness = hasBed
+          ? Math.min(100, prev.bedDirtiness + (sleeping ? 0.16 : 0.08))
+          : prev.bedDirtiness;
+
+        const needsLow = nextHunger < 25 || nextThirst < 25 || nextSleepiness > 82;
+        const happinessDelta = calculateTickHappinessDelta(
+          sleeping,
+          needsLow,
+          nextBedDirtiness
+        );
+        let nextHappiness = Math.max(0, Math.min(100, s.happiness + happinessDelta));
 
         // Auto Care Mode: smoothly maintains optimal cozy conditions while watching (0 coins earned)
         if (prev.autoCare) {
@@ -523,11 +649,15 @@ export default function App() {
           if (!sleeping && nextSleepiness > 38) {
             nextSleepiness = Math.max(18, nextSleepiness - 0.35);
           }
+          if (nextBedDirtiness > 25) {
+            nextBedDirtiness = Math.max(0, nextBedDirtiness - 0.5);
+          }
         }
 
         return {
           ...prev,
           playtimeDays: nextPlaytimeDays,
+          bedDirtiness: nextBedDirtiness,
           ignoredFloorFood: nextIgnored,
           stats: {
             happiness: nextHappiness,
@@ -545,18 +675,26 @@ export default function App() {
   useEffect(() => {
     if (isSleeping && save.stats.sleepiness <= 3) {
       engineRef.current?.commandToggleSleep();
-      const coinsGain = save.autoCare ? 0 : 5;
+      const bedTooDirty = save.bedDirtiness > BED_DIRTY_HAPPINESS_THRESHOLD;
+      const coinsGain = save.autoCare || bedTooDirty ? 0 : 5;
       setSave((prev) => ({
         ...prev,
         coins: prev.coins + coinsGain,
-        stats: { ...prev.stats, happiness: Math.min(100, prev.stats.happiness + 8) },
+        stats: {
+          ...prev.stats,
+          happiness: bedTooDirty
+            ? prev.stats.happiness
+            : Math.min(100, prev.stats.happiness + 8),
+        },
       }));
-      if (coinsGain > 0) {
+      if (bedTooDirty) {
+        showToast(`${save.name}'s bed is too dirty! Long-press it to clean.`, 'berry');
+      } else if (coinsGain > 0) {
         cozyAudio.playCoinChime(false);
         showToast(`${save.name} woke up fully rested! +5 coins`, 'sage');
       }
     }
-  }, [isSleeping, save.stats.sleepiness, save.name, save.autoCare, showToast]);
+  }, [isSleeping, save.stats.sleepiness, save.bedDirtiness, save.name, save.autoCare, showToast]);
 
   // ==================== WHEEL MINI-GAME LOGIC ====================
 
@@ -570,6 +708,7 @@ export default function App() {
     setPlacingItemId(null);
     setSelectedPlaced(null);
     setInteractionMode('wheel_game');
+    wheelOverspeedMeterRef.current = 0;
     const nextWheelState: WheelGameState = {
       ...INITIAL_WHEEL_STATE,
       active: true,
@@ -585,7 +724,7 @@ export default function App() {
 
   const handleWheelSprintTap = useCallback(() => {
     const prev = wheelGameRef.current;
-    if (!prev.active || prev.finished) return;
+    if (!prev.active || prev.finished || prev.overspeedPhase !== 'none') return;
     const nextSpeed = Math.min(100, prev.speed + 15);
     const inSweet = nextSpeed >= 52 && nextSpeed <= 88;
     const nextState: WheelGameState = {
@@ -601,6 +740,7 @@ export default function App() {
 
   const handleExitWheelGame = useCallback(() => {
     engineRef.current?.exitWheelGame();
+    wheelOverspeedMeterRef.current = 0;
     wheelGameRef.current = INITIAL_WHEEL_STATE;
     setWheelGame(INITIAL_WHEEL_STATE);
     setInteractionMode('care');
@@ -618,11 +758,37 @@ export default function App() {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
 
+      // Once overspeed wipeout starts, let the 3D rolling + throw animation play out until onWheelThrowComplete
+      if (prev.overspeedPhase !== 'none') {
+        return;
+      }
+
       const nextTime = Math.max(0, prev.timeLeft - dt);
       const decayedSpeed = Math.max(12, prev.speed - 28 * dt);
       const metersDelta = (decayedSpeed / 100) * 2.4 * dt;
       const nextDist = prev.distanceMeters + metersDelta;
       engineRef.current?.setWheelGameSpeed(decayedSpeed);
+
+      // Overspeed check: sustaining speed in the red zone (> 88) causes the hamster to roll with the wheel and get thrown out!
+      if (decayedSpeed > 88) {
+        wheelOverspeedMeterRef.current += dt * (decayedSpeed >= 95 ? 2.2 : 1.15);
+        if (wheelOverspeedMeterRef.current >= 1.0) {
+          wheelOverspeedMeterRef.current = 0;
+          const rollingState: WheelGameState = {
+            ...prev,
+            timeLeft: nextTime,
+            speed: decayedSpeed,
+            distanceMeters: nextDist,
+            overspeedPhase: 'rolling',
+          };
+          wheelGameRef.current = rollingState;
+          setWheelGame(rollingState);
+          engineRef.current?.triggerWheelOverspeed();
+          return;
+        }
+      } else {
+        wheelOverspeedMeterRef.current = Math.max(0, wheelOverspeedMeterRef.current - dt * 1.4);
+      }
 
       if (nextTime <= 0) {
         const coinsEarned = calculateWheelCoins(
@@ -1162,6 +1328,70 @@ export default function App() {
             </div>
           )}
 
+          {/* Floating Food Bowl Capacity % Indicator right beside the 3D food bowl */}
+          {foodOverlay.visible && (
+            <div
+              className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
+                foodOverlay.filling
+                  ? 'scale-110 bg-[#FFF3DF] border-[#C97A2B] text-[#8C5216]'
+                  : foodOverlay.level <= 20
+                  ? 'bg-[#FDF0EE] border-[#D9847E] text-[#A83832]'
+                  : 'bg-[rgba(250,247,242,0.92)] border-[#DFD5C8] text-[#7D5224]'
+              }`}
+              style={{ left: `${Math.round(foodOverlay.x)}px`, top: `${Math.round(foodOverlay.y)}px` }}
+              aria-hidden="true"
+            >
+              <svg width="16" height="14" viewBox="0 0 16 14" className="shrink-0">
+                <defs>
+                  <clipPath id="food-bowl-clip">
+                    <path d="M2 5.5 C2 2.5 5 1 8 1 C11 1 14 2.5 14 5.5 L12.5 12 C12.2 12.8 11.4 13 10.6 13 L5.4 13 C4.6 13 3.8 12.8 3.5 12 Z" />
+                  </clipPath>
+                </defs>
+                <path
+                  d="M2 5.5 C2 2.5 5 1 8 1 C11 1 14 2.5 14 5.5 L12.5 12 C12.2 12.8 11.4 13 10.6 13 L5.4 13 C4.6 13 3.8 12.8 3.5 12 Z"
+                  fill="#F3E7D3"
+                  stroke="#B5742E"
+                  strokeWidth="1.2"
+                />
+                <rect
+                  x="0"
+                  y={14 - (13 * Math.max(0, Math.min(100, foodOverlay.level))) / 100}
+                  width="16"
+                  height="14"
+                  fill={foodOverlay.level <= 20 ? '#C4514B' : '#D49A4A'}
+                  clipPath="url(#food-bowl-clip)"
+                />
+              </svg>
+              <span className="font-mono-num text-[11px] font-bold leading-none">
+                {foodOverlay.level}%
+              </span>
+            </div>
+          )}
+
+          {/* Floating Bed / House Dirtiness % Indicator (long-press to clean) */}
+          {bedOverlay.visible && (
+            <div
+              className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
+                bedOverlay.cleaning
+                  ? 'scale-110 bg-[#E8F6EC] border-[#4A7C59] text-[#2F5D3D]'
+                  : bedOverlay.dirtiness > BED_DIRTY_HAPPINESS_THRESHOLD
+                  ? 'bg-[#FDF0EE] border-[#C4514B] text-[#A83832]'
+                  : 'bg-[rgba(250,247,242,0.92)] border-[#DFD5C8] text-[#6B5749]'
+              }`}
+              style={{ left: `${Math.round(bedOverlay.x)}px`, top: `${Math.round(bedOverlay.y)}px` }}
+              aria-hidden="true"
+            >
+              <span className="text-[11px] leading-none">
+                {bedOverlay.cleaning ? '✨' : '🧹'}
+              </span>
+              <span className="font-mono-num text-[11px] font-bold leading-none">
+                {bedOverlay.cleaning && bedOverlay.dirtiness <= 0
+                  ? 'Clean!'
+                  : `${bedOverlay.dirtiness}% dirty`}
+              </span>
+            </div>
+          )}
+
           {/* Side Icon-Only Window Sky Light Button + Ceiling Light Switch underneath */}
           {interactionMode !== 'hug' && !wheelGame.active && (
             <SideLightingControls
@@ -1314,10 +1544,8 @@ export default function App() {
               totalTreats={totalTreats}
               cameraMode={cameraMode}
               muted={save.muted}
-              onPet={() => engineRef.current?.triggerPetFromButton()}
               onEnterHug={handleEnterHug}
               onQuickTreat={handleQuickTreat}
-              onStartWheelGame={startWheelGame}
               onStartForageGame={startForageGame}
               onToggleAutoCare={handleToggleAutoCare}
               onToggleDecorate={handleToggleDecorate}

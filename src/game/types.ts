@@ -129,9 +129,27 @@ export interface WaterTankOverlayState {
   filling: boolean;
 }
 
+export interface FoodBowlOverlayState {
+  visible: boolean;
+  x: number;
+  y: number;
+  level: number; // 0..100
+  filling: boolean;
+}
+
+export interface BedOverlayState {
+  visible: boolean;
+  x: number;
+  y: number;
+  dirtiness: number; // 0..100 (0 = clean, 100 = very dirty)
+  cleaning: boolean;
+}
+
 export type CameraMode = 'room' | 'hamster' | 'wheel' | 'hug';
 
 export type InteractionMode = 'care' | 'decorate' | 'wheel_game' | 'forage_game' | 'hug';
+
+export type WheelOverspeedPhase = 'none' | 'rolling' | 'thrown';
 
 export interface WheelGameState {
   active: boolean;
@@ -140,6 +158,8 @@ export interface WheelGameState {
   speed: number; // 0..100 normalized cadence gauge
   distanceMeters: number;
   sweetSpotHits: number;
+  overspeedPhase: WheelOverspeedPhase;
+  wipedOut: boolean;
   finished: boolean;
   coinsEarned: number;
 }
@@ -170,6 +190,8 @@ export interface GameSaveData {
   playtimeDays: number;
   dayDurationMinutes: DayDurationMinutes;
   waterTankLevel: number; // 0..100
+  foodBowlLevel: number; // 0..100
+  bedDirtiness: number; // 0..100
   storedHouseFood: StoredHouseFood[]; // max 4 pieces
   ignoredFloorFood: IgnoredFloorFood[]; // auto-disappears after 2 in-game days
   activeWallpaper: string;

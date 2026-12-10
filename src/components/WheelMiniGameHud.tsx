@@ -23,6 +23,7 @@ export const WheelMiniGameHud: React.FC<WheelMiniGameHudProps> = ({
   onExit,
 }) => {
   const inSweetSpot = game.speed >= 52 && game.speed <= 88;
+  const isWipingOut = game.overspeedPhase !== 'none';
   const estimatedCoins = calculateWheelCoins(game.distanceMeters, game.sweetSpotHits, autoCare);
 
   return (
@@ -35,7 +36,11 @@ export const WheelMiniGameHud: React.FC<WheelMiniGameHudProps> = ({
                 Wheel Sprint · {hamsterName}
               </h2>
               <p className="text-xs text-[#786353]">
-                Tap Space or Sprint to keep the pace inside the green zone
+                {game.overspeedPhase === 'rolling'
+                  ? `Too fast! ${hamsterName} is tumbling inside the wheel!`
+                  : game.overspeedPhase === 'thrown'
+                  ? `WHOA! ${hamsterName} got flung right out of the wheel!`
+                  : 'Tap Space or Sprint to keep the pace inside the green zone — avoid red!'}
               </p>
             </div>
             <button
@@ -72,41 +77,56 @@ export const WheelMiniGameHud: React.FC<WheelMiniGameHudProps> = ({
               style={{ left: '52%', width: '36%' }}
             />
             <div
+              className="absolute top-0 bottom-0 bg-[#C4514B]/22"
+              style={{ left: '88%', width: '12%' }}
+            />
+            <div
               className="h-full rounded-full transition-[width] duration-75"
               style={{
                 width: `${Math.min(100, Math.max(4, game.speed))}%`,
-                backgroundColor: inSweetSpot
-                  ? '#4A7C59'
-                  : game.speed > 88
+                backgroundColor: isWipingOut || game.speed > 88
                   ? '#C4514B'
+                  : inSweetSpot
+                  ? '#4A7C59'
                   : '#C97A2B',
               }}
             />
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-3">
-            <span className="text-xs font-medium text-[#6B5749]">
-              {inSweetSpot
+            <span className={`text-xs font-medium ${isWipingOut || game.speed > 88 ? 'text-[#B53D37] font-semibold' : 'text-[#6B5749]'}`}>
+              {game.overspeedPhase === 'rolling'
+                ? 'Spinning out of control!'
+                : game.overspeedPhase === 'thrown'
+                ? 'Wipeout! Soft landing!'
+                : inSweetSpot
                 ? autoCare
                   ? 'Perfect joyful cadence!'
                   : 'Perfect cadence! Bonus coins!'
                 : game.speed > 88
-                ? 'Whoa, ease up slightly!'
+                ? 'Danger! Too fast — slow down!'
                 : 'Tap rhythmically to build speed'}
             </span>
             <button
               type="button"
               onClick={onSprintTap}
-              className="px-5 py-2.5 rounded-xl bg-[#C97A2B] hover:bg-[#AE651F] active:scale-95 text-white font-semibold text-sm transition-transform whitespace-nowrap shrink-0"
+              disabled={isWipingOut}
+              className={`px-5 py-2.5 rounded-xl font-semibold text-sm transition-transform whitespace-nowrap shrink-0 ${
+                isWipingOut
+                  ? 'bg-[#C9BEB0] text-[#786353] cursor-not-allowed'
+                  : 'bg-[#C97A2B] hover:bg-[#AE651F] active:scale-95 text-white'
+              }`}
             >
-              Sprint (Space)
+              {isWipingOut ? 'Wipeout!' : 'Sprint (Space)'}
             </button>
           </div>
         </>
       ) : (
         <div className="text-center py-1">
           <h2 className="font-display text-xl font-bold text-[#2C221E]">
-            Great Sprint, {hamsterName}!
+            {game.wipedOut
+              ? `Whoa! ${hamsterName} tumbled out!`
+              : `Great Sprint, ${hamsterName}!`}
           </h2>
           <p className="text-sm text-[#6B5749] mt-1">
             Ran <span className="font-mono-num font-semibold text-[#2C221E]">{game.distanceMeters.toFixed(1)} m</span>{' '}
