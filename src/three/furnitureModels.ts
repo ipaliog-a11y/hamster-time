@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CATALOG_BY_ID, getItemVariant } from '../game/catalog';
+import { attachNormalizedGltfProp, KAYKIT_PROP_SPECS } from './gltfPropLoader';
 import { createRectCarpetTexture, createWovenRugTexture } from './textures';
 
 export interface FurnitureBuildResult {
@@ -107,6 +108,42 @@ export function buildFurnitureModel(
   });
   const brassMat = new THREE.MeshStandardMaterial({ color: '#D4A84E', roughness: 0.24, metalness: 0.88 });
   const creamFabricMat = new THREE.MeshStandardMaterial({ color: '#F3EAD9', roughness: 0.92, metalness: 0.0 });
+
+  const kaykitSpec = KAYKIT_PROP_SPECS[itemId];
+  if (kaykitSpec) {
+    addContactShadow(
+      group,
+      shadowTex,
+      kaykitSpec.shadowW,
+      kaykitSpec.shadowD,
+      kaykitSpec.shadowOpacity ?? 0.36
+    );
+    attachNormalizedGltfProp(group, kaykitSpec, maxAnisotropy);
+
+    if (kaykitSpec.isTableLamp) {
+      const lampHaloMat = new THREE.MeshBasicMaterial({
+        color: '#FFD788',
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 12), lampHaloMat);
+      halo.position.y = 0.52;
+      group.add(halo);
+
+      const lampLight = new THREE.PointLight('#FFB960', 0, 5.2, 1.45);
+      lampLight.position.set(0, 0.56, 0);
+      lampLight.castShadow = false;
+      group.add(lampLight);
+
+      result.lampLight = lampLight;
+      result.lampHaloMat = lampHaloMat;
+      result.lampKind = 'lantern';
+    }
+
+    return result;
+  }
 
   switch (itemId) {
     case 'cedar_wheel': {
