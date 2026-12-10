@@ -10,6 +10,8 @@ import {
   calculateForageMultiplier,
   calculateTickHappinessDelta,
   calculateWheelCoins,
+  getBreedBehaviorProfile,
+  getCircadianActivityProfile,
   getItemFootprint,
   getItemVariant,
   getOccupiedCells,
@@ -186,4 +188,32 @@ describe('dirty bed sleep happiness penalty', () => {
     expect(calculateTickHappinessDelta(true, false, 95)).toBeLessThan(0);
   });
 });
+
+describe('breed behavior profiles & circadian activity rhythm', () => {
+  it('gives each breed distinct personality weights', () => {
+    const syrian = getBreedBehaviorProfile('syrian');
+    const winterWhite = getBreedBehaviorProfile('winter_white');
+    const robo = getBreedBehaviorProfile('roborovski');
+
+    expect(syrian.pancakeRate).toBeGreaterThan(robo.pancakeRate);
+    expect(winterWhite.napBias).toBeGreaterThan(robo.napBias);
+    expect(robo.zoomieFactor).toBeGreaterThan(syrian.zoomieFactor);
+    expect(robo.speedMultiplier).toBeGreaterThan(winterWhite.speedMultiplier);
+  });
+
+  it('shifts activity from cozy naps in morning to energetic play at dusk and night', () => {
+    const morning = getCircadianActivityProfile('morning');
+    const dusk = getCircadianActivityProfile('dusk');
+    const night = getCircadianActivityProfile('night');
+
+    expect(morning.napChanceScale).toBeGreaterThan(night.napChanceScale);
+    expect(morning.loungeScale).toBeGreaterThan(night.loungeScale);
+    expect(night.activePlayScale).toBeGreaterThan(morning.activePlayScale);
+    expect(dusk.activePlayScale).toBeGreaterThan(morning.activePlayScale);
+
+    expect(getCircadianActivityProfile('auto', 0.15)).toEqual(morning);
+    expect(getCircadianActivityProfile('auto', 0.82)).toEqual(night);
+  });
+});
+
 
