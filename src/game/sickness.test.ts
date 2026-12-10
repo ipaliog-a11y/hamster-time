@@ -15,19 +15,15 @@ import { createDefaultSave, loadGameSave, saveGameData } from './storage';
 import { WorldAabb } from './hitboxes';
 
 describe('hamster neglect & sickness rules', () => {
-  test('triggers sickness only after a metric stays at 0% for more than 2 days', () => {
+  test('triggers sickness only after a metric stays at 0% for more than 1 day', () => {
     const hungryStats = { happiness: 60, hunger: 0, thirst: 50, sleepiness: 20 };
 
     const day1 = advanceNeglectDays(EMPTY_NEGLECT_ZERO_DAYS, hungryStats, 1.0);
     expect(day1.triggeredMetric).toBeNull();
     expect(day1.nextNeglect.hunger).toBeCloseTo(1.0);
 
-    const exactTwo = advanceNeglectDays(day1.nextNeglect, hungryStats, 1.0);
-    expect(exactTwo.triggeredMetric).toBeNull();
-    expect(exactTwo.nextNeglect.hunger).toBeCloseTo(2.0);
-
-    const overTwo = advanceNeglectDays(exactTwo.nextNeglect, hungryStats, 0.01);
-    expect(overTwo.triggeredMetric).toBe('hunger');
+    const overOne = advanceNeglectDays(day1.nextNeglect, hungryStats, 0.01);
+    expect(overOne.triggeredMetric).toBe('hunger');
   });
 
   test('resets continuous 0% counter when the metric recovers above 0%', () => {

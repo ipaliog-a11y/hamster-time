@@ -132,8 +132,8 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
                 <p className="text-xs text-[#6B5749] mt-0.5 leading-snug">{item.description}</p>
                 {item.category === 'treat' && (
                   <div className="text-[11px] text-[#4A7C59] font-medium mt-1">
-                    +{item.hungerBoost ?? 0} Hunger · +{item.happinessBoost ?? 0} Joy
-                    {item.thirstBoost ? ` · +${item.thirstBoost} Thirst` : ''}
+                    +{item.hungerBoost ?? 0} Food · +{item.happinessBoost ?? 0} Joy
+                    {item.thirstBoost ? ` · +${item.thirstBoost} Water` : ''}
                   </div>
                 )}
                 {(item.category === 'furniture' || item.category === 'toy') && (

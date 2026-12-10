@@ -76,11 +76,12 @@ export const StatusHud: React.FC<StatusHudProps> = ({
   onOpenSettings,
 }) => {
   const dayNumber = Math.floor(playtimeDays) + 1;
+  const dayProgress = Math.min(1, Math.max(0, playtimeDays - Math.floor(playtimeDays)));
   const worstNeglect = neglectZeroDays
     ? (
         [
-          { label: 'Hunger', days: neglectZeroDays.hunger },
-          { label: 'Thirst', days: neglectZeroDays.thirst },
+          { label: 'Food', days: neglectZeroDays.hunger },
+          { label: 'Water', days: neglectZeroDays.thirst },
           { label: 'Happiness', days: neglectZeroDays.happiness },
         ] as const
       ).reduce((best, cur) => (cur.days > best.days ? cur : best), {
@@ -103,10 +104,15 @@ export const StatusHud: React.FC<StatusHudProps> = ({
 
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <div
-            className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm text-[11px] font-mono-num font-semibold text-[#5E4B3E] whitespace-nowrap"
-            title={`${playtimeDays.toFixed(1)} in-game days played`}
+            className="relative overflow-hidden px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm text-[11px] font-mono-num font-semibold text-[#5E4B3E] whitespace-nowrap"
+            title={`${playtimeDays.toFixed(1)} in-game days played · ${Math.round(dayProgress * 100)}% of today`}
           >
-            Day {dayNumber}
+            <div
+              aria-hidden="true"
+              className="absolute inset-y-0 left-0 bg-[#E8C27A]/70 transition-[width] duration-700"
+              style={{ width: `${dayProgress * 100}%` }}
+            />
+            <span className="relative">Day {dayNumber}</span>
           </div>
 
           <div
@@ -134,14 +140,14 @@ export const StatusHud: React.FC<StatusHudProps> = ({
       <div className="order-2 sm:order-1 flex flex-col gap-1.5 sm:gap-2 w-full sm:w-auto">
         <div className="grid grid-cols-2 gap-1.5 sm:gap-3.5">
           <FloatingStatBar
-            label="Hunger"
+            label="Food"
             value={stats.hunger}
             icon={<Utensils className="w-3.5 h-3.5 text-[#C97A2B]" />}
             barColor="#C97A2B"
             urgent={stats.hunger < 35}
           />
           <FloatingStatBar
-            label="Thirst"
+            label="Water"
             value={stats.thirst}
             icon={<Droplets className="w-3.5 h-3.5 text-[#4A7FA7]" />}
             barColor="#4A7FA7"
@@ -155,8 +161,8 @@ export const StatusHud: React.FC<StatusHudProps> = ({
             urgent={stats.happiness < 35}
           />
           <FloatingStatBar
-            label={isSleeping ? 'Napping' : 'Sleepiness'}
-            value={stats.sleepiness}
+            label={isSleeping ? 'Napping' : 'Energy'}
+            value={100 - stats.sleepiness}
             icon={<Moon className="w-3.5 h-3.5 text-[#68669C]" />}
             barColor="#68669C"
             urgent={stats.sleepiness > 75 && !isSleeping}

@@ -7,7 +7,7 @@ import {
   NeglectZeroDays,
 } from './types';
 
-export const SICKNESS_NEGLECT_DAYS = 2;
+export const SICKNESS_NEGLECT_DAYS = 1;
 export const MAX_ALLOWED_DOCTOR_VISITS = 3;
 export const DOCTOR_WAIT_SECONDS: readonly [number, number, number] = [30, 60, 120];
 

@@ -100,7 +100,7 @@ export const DoctorCareModal: React.FC<DoctorCareModalProps> = ({
               </h2>
               <p className="mt-1 text-xs text-[#6B5749] leading-relaxed">
                 {metricLabel} stayed at <span className="font-bold text-[#A83832]">0%</span> for
-                more than 2 days. Call the hamster doctor to continue.
+                more than 1 day. Call the hamster doctor to continue.
               </p>
             </div>
           </div>
@@ -245,14 +245,14 @@ export const DoctorCareModal: React.FC<DoctorCareModalProps> = ({
             <li className="flex items-start gap-2.5 rounded-xl bg-[#F8F4ED] border border-[#EAE0D2] p-2.5">
               <Utensils className="w-4 h-4 text-[#C97A2B] shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                <strong className="text-[#2C221E]">Keep Hunger above 0%:</strong> Long-press the
+                <strong className="text-[#2C221E]">Keep Food above 0%:</strong> Long-press the
                 Food Bowl to refill it, or toss free treats from your Bag &amp; Shop.
               </span>
             </li>
             <li className="flex items-start gap-2.5 rounded-xl bg-[#F8F4ED] border border-[#EAE0D2] p-2.5">
               <Droplets className="w-4 h-4 text-[#4A7FA7] shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                <strong className="text-[#2C221E]">Keep Thirst above 0%:</strong> Watch the Water
+                <strong className="text-[#2C221E]">Keep Water above 0%:</strong> Watch the Water
                 Tank droplet badge and long-press the tank whenever it runs low.
               </span>
             </li>

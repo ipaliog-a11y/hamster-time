@@ -258,7 +258,7 @@ export default function App() {
             overPetCounterRef.current += 1;
             if (overPetCounterRef.current === 1 || overPetCounterRef.current % 5 === 0) {
               showToast(
-                `${saveRef.current.name} is at 100% happiness — extra pets add sleepiness!`,
+                `${saveRef.current.name} is at 100% happiness — extra pets reduce energy!`,
                 'sky'
               );
             }
@@ -294,8 +294,6 @@ export default function App() {
               `${saveRef.current.name} took interest in the ${toyName}!`,
               'sage'
             );
-          } else {
-            showToast(`Tapped ${toyName} (${tapCount}/${needed})`, 'amber');
           }
         },
         onToyPlayed: (itemId) => {

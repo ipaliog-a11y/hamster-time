@@ -246,7 +246,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-semibold truncate">{item.name}</div>
                       <div className="text-xs text-[#786353] font-mono-num">
-                        {inventory[item.id]} left · +{item.hungerBoost ?? 0} Hunger
+                        {inventory[item.id]} left · +{item.hungerBoost ?? 0} Food
                       </div>
                     </div>
                     <button

@@ -184,6 +184,8 @@ interface PlacedSceneObject {
   hitBox: THREE.Mesh;
   aabb: WorldAabb;
   tapCount: number;
+  tapWindowStart: number;
+  lastTapAt: number;
   tunnelWiggle: number;
   seesawAngle: number;
   seesawVel: number;
@@ -551,7 +553,7 @@ export class HamsterRoomEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 0.92;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
     );
@@ -1281,6 +1283,8 @@ export class HamsterRoomEngine {
             item.rotation
           ),
           tapCount: 0,
+          tapWindowStart: 0,
+          lastTapAt: 0,
           tunnelWiggle: 0,
           seesawAngle: 0.14,
           seesawVel: 0,
@@ -2796,6 +2800,18 @@ export class HamsterRoomEngine {
   };
 
   private handleToyTap(instId: string, role: ToyInteractiveRole, obj: PlacedSceneObject): void {
+    const nowMs = performance.now();
+    // Double-tapping the wheel launches the Wheel Sprint mini-game
+    if (role === 'wheel') {
+      const isDouble = nowMs - obj.lastTapAt < 450;
+      obj.lastTapAt = nowMs;
+      if (isDouble && this.aiState !== 'sleeping' && this.aiState !== 'hug' && this.aiState !== 'forage_game') {
+        obj.lastTapAt = 0;
+        obj.tapCount = 0;
+        this.callbacks.onClickedWheel();
+        return;
+      }
+    }
     // Tactile toy reaction on every tap (never increases happiness on its own)
     if (role === 'ball') {
       const angle = Math.random() * Math.PI * 2;
@@ -2837,6 +2853,11 @@ export class HamsterRoomEngine {
       return;
     }
 
+    // The taps must all land within 5 seconds of the first one, otherwise the count restarts
+    if (obj.tapCount > 0 && nowMs - obj.tapWindowStart > 5000) {
+      obj.tapCount = 0;
+    }
+    if (obj.tapCount === 0) obj.tapWindowStart = nowMs;
     const outcome = registerToyTap(obj.tapCount);
     obj.tapCount = outcome.nextCount;
 
@@ -3165,7 +3186,7 @@ export class HamsterRoomEngine {
 
     // 1. Dynamic scene environment IBL intensity: genuinely very dark at night unless a light is on!
     const targetEnvIntensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(1.02, 0.48, duskMix),
+      THREE.MathUtils.lerp(0.6, 0.34, duskMix),
       0.025,
       nightMix
     );
@@ -3195,7 +3216,7 @@ export class HamsterRoomEngine {
       .lerp(_colB.set('#446296'), nightMix);
     this.sunLight.color.copy(_colA);
     this.sunLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(2.7, 2.25, duskMix),
+      THREE.MathUtils.lerp(1.7, 1.5, duskMix),
       0.12,
       nightMix
     );
@@ -3207,7 +3228,7 @@ export class HamsterRoomEngine {
       .lerp(_colB.set('#263B66'), nightMix);
     this.windowBounceLight.color.copy(_colA);
     this.windowBounceLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(4.4, 5.0, duskMix),
+      THREE.MathUtils.lerp(2.5, 3.0, duskMix),
       0.34,
       nightMix
     );
@@ -3229,12 +3250,12 @@ export class HamsterRoomEngine {
       .lerp(_colB.set('#0B0D14'), nightMix);
     this.hemiLight.groundColor.copy(_colA);
     this.hemiLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(0.9, 0.56, duskMix),
+      THREE.MathUtils.lerp(0.55, 0.4, duskMix),
       0.07,
       nightMix
     );
 
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.32, 0.02, nightMix);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.2, 0.02, nightMix);
 
     // 6. Exterior Window Sky Dome, Crescent Moon & Sweeping Sunbeam Shaft
     _colA
@@ -3487,7 +3508,7 @@ export class HamsterRoomEngine {
 
     // 2. Thirst check -> trot to glass water stand (autonomous whenever tank has water)
     const water = this.findPlacedByRole('water');
-    if (water && this.waterTankLevel > 0.5 && s.thirst < (auto ? 78 : 54)) {
+    if (water && this.waterTankLevel > 0.5 && s.thirst < 60) {
       const p = water.build.group.position;
       this.aiTarget.set(p.x, 0, p.z + 0.55);
       this.clampToRoom(this.aiTarget);
@@ -3496,7 +3517,7 @@ export class HamsterRoomEngine {
     }
 
     // 3a. House stash snack -> if hungry and treats are stored in the house, snack on one!
-    if (bed && this.storedHouseFood.length > 0 && s.hunger < (auto ? 80 : 68)) {
+    if (bed && this.storedHouseFood.length > 0 && s.hunger < 40) {
       const p = bed.build.group.position;
       this.aiTarget.set(p.x, 0, p.z + 0.35);
       this.clampToRoom(this.aiTarget);
@@ -3506,7 +3527,7 @@ export class HamsterRoomEngine {
 
     // 3b. Hunger check -> trot to ceramic food bowl for a cozy grain snack
     const bowl = this.findPlacedByRole('food');
-    if (bowl && this.foodBowlLevel > 0.5 && s.hunger < (auto ? 78 : 56)) {
+    if (bowl && this.foodBowlLevel > 0.5 && s.hunger < 40) {
       const p = bowl.build.group.position;
       this.aiTarget.set(p.x, 0, p.z + 0.42);
       this.clampToRoom(this.aiTarget);
