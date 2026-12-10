@@ -47,6 +47,7 @@ import {
   HamsterBreedId,
   InteractionMode,
   PlacedItem,
+  SandBathOverlayState,
   TimeMode,
   WaterTankOverlayState,
   WheelGameState,
@@ -112,6 +113,13 @@ export default function App() {
     y: 0,
     dirtiness: save.bedDirtiness,
     cleaning: false,
+  });
+  const [sandBathOverlay, setSandBathOverlay] = useState<SandBathOverlayState>({
+    visible: false,
+    x: 0,
+    y: 0,
+    dirtiness: save.sandBathDirtiness,
+    sifting: false,
   });
 
   // Decorate mode state
@@ -430,6 +438,34 @@ export default function App() {
         onBedOverlay: (overlay) => {
           setBedOverlay(overlay);
         },
+        onSandBathDirtinessChanged: (dirtiness, sifting) => {
+          setSave((prev) =>
+            Math.round(prev.sandBathDirtiness) === dirtiness
+              ? prev
+              : { ...prev, sandBathDirtiness: dirtiness }
+          );
+          if (!sifting && dirtiness <= 0) {
+            showToast('Sand bath sifted fresh & fluffy!', 'sage');
+          }
+        },
+        onSandBathOverlay: (overlay) => {
+          setSandBathOverlay(overlay);
+        },
+        onSandBathCompleted: () => {
+          setSave((prev) => ({
+            ...prev,
+            stats: {
+              ...prev.stats,
+              happiness: Math.min(100, prev.stats.happiness + 8),
+            },
+          }));
+          showToast(`${saveRef.current.name} rolled in the sand bath! Coat looks extra fluffy.`, 'sage');
+        },
+        onDigBoxTreasure: (coins) => {
+          if (saveRef.current.autoCare) return;
+          setSave((prev) => ({ ...prev, coins: prev.coins + coins }));
+          showToast(`${saveRef.current.name} unearthed +${coins} Sunflower Coins in the dig box!`, 'amber');
+        },
         onWheelOverspeedPhase: (phase) => {
           const prev = wheelGameRef.current;
           if (!prev.active || prev.finished) return;
@@ -605,6 +641,7 @@ export default function App() {
     engine.setWaterTankLevel(initial.waterTankLevel);
     engine.setFoodBowlLevel(initial.foodBowlLevel);
     engine.setBedDirtiness(initial.bedDirtiness);
+    engine.setSandBathDirtiness(initial.sandBathDirtiness);
     engine.syncFoodState(initial.storedHouseFood, initial.ignoredFloorFood);
     engine.updateStatsSnapshot(initial.stats, initial.autoCare);
     engine.setSicknessPhase(initial.sicknessPhase);
@@ -660,6 +697,10 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setBedDirtiness(save.bedDirtiness);
   }, [save.bedDirtiness]);
+
+  useEffect(() => {
+    engineRef.current?.setSandBathDirtiness(save.sandBathDirtiness);
+  }, [save.sandBathDirtiness]);
 
   useEffect(() => {
     engineRef.current?.syncFoodState(save.storedHouseFood, save.ignoredFloorFood);
@@ -1508,6 +1549,30 @@ export default function App() {
                 {bedOverlay.cleaning && bedOverlay.dirtiness <= 0
                   ? 'Clean!'
                   : `${bedOverlay.dirtiness}% dirty`}
+              </span>
+            </div>
+          )}
+
+          {/* Floating Sand Bath Sift Indicator (long-press to sift fresh) */}
+          {sandBathOverlay.visible && (
+            <div
+              className={`fixed z-15 pointer-events-none -translate-y-1/2 flex items-center gap-1 px-2 py-1 rounded-full border shadow-sm transition-transform duration-100 ${
+                sandBathOverlay.sifting
+                  ? 'scale-110 bg-[#E8F6EC] border-[#4A7C59] text-[#2F5D3D]'
+                  : sandBathOverlay.dirtiness >= 70
+                  ? 'bg-[#FFF3DF] border-[#C97A2B] text-[#8C5216]'
+                  : 'bg-[rgba(250,247,242,0.92)] border-[#DFD5C8] text-[#6B5749]'
+              }`}
+              style={{ left: `${Math.round(sandBathOverlay.x)}px`, top: `${Math.round(sandBathOverlay.y)}px` }}
+              aria-hidden="true"
+            >
+              <span className="text-[11px] leading-none">
+                {sandBathOverlay.sifting ? '✨' : '🏖️'}
+              </span>
+              <span className="font-mono-num text-[11px] font-bold leading-none">
+                {sandBathOverlay.sifting && sandBathOverlay.dirtiness <= 0
+                  ? 'Fresh!'
+                  : `${sandBathOverlay.dirtiness}% sifting`}
               </span>
             </div>
           )}

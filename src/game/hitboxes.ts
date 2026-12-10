@@ -70,6 +70,9 @@ export const PROP_HITBOX_SPECS: Record<string, PropHitboxSpec> = {
   cork_tunnel: { width: 1.54, height: 0.72, depth: 0.72, solid: true },
   wooden_seesaw: { width: 1.56, height: 0.46, depth: 0.48, solid: true },
   climbing_bridge: { width: 1.52, height: 0.54, depth: 0.56, solid: true },
+  dig_box: { width: 1.66, height: 0.44, depth: 0.84, solid: true },
+  chew_stand: { width: 0.58, height: 0.72, depth: 0.58, solid: true },
+  sand_bath: { width: 0.86, height: 0.28, depth: 0.86, solid: true },
 
   // Walkable Carpets & Rugs (raycastable in Decorate mode, non-blocking on floor)
   rect_carpet: { width: 2.84, height: 0.08, depth: 1.84, solid: false },

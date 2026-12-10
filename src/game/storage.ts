@@ -23,6 +23,7 @@ export function createDefaultSave(): GameSaveData {
     waterTankLevel: 100,
     foodBowlLevel: 100,
     bedDirtiness: 0,
+    sandBathDirtiness: 0,
     storedHouseFood: [],
     ignoredFloorFood: [],
     doctorVisits: 0,
@@ -123,6 +124,10 @@ export function loadGameSave(): GameSaveData {
         typeof parsed.bedDirtiness === 'number' && Number.isFinite(parsed.bedDirtiness)
           ? Math.max(0, Math.min(100, parsed.bedDirtiness))
           : fallback.bedDirtiness,
+      sandBathDirtiness:
+        typeof parsed.sandBathDirtiness === 'number' && Number.isFinite(parsed.sandBathDirtiness)
+          ? Math.max(0, Math.min(100, parsed.sandBathDirtiness))
+          : fallback.sandBathDirtiness,
       storedHouseFood: Array.isArray(parsed.storedHouseFood)
         ? parsed.storedHouseFood.slice(0, 4)
         : fallback.storedHouseFood,
