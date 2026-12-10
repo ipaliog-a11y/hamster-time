@@ -1512,6 +1512,7 @@ export class HamsterRoomEngine {
       this.isSoftwareGl,
       variantId
     );
+    build.group.userData.isGhost = true;
     build.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
@@ -2989,6 +2990,7 @@ export class HamsterRoomEngine {
   };
 
   private disposeObject3D(root: THREE.Object3D): void {
+    root.userData.disposed = true;
     const textureProps = [
       'map',
       'alphaMap',
@@ -3002,13 +3004,15 @@ export class HamsterRoomEngine {
     root.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         const mesh = obj as THREE.Mesh;
-        mesh.geometry.dispose();
+        if (!mesh.geometry.userData?.sharedAsset) {
+          mesh.geometry.dispose();
+        }
         const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         mats.forEach((m) => {
           const rec = m as unknown as Record<string, unknown>;
           for (const prop of textureProps) {
             const tex = rec[prop];
-            if (tex instanceof THREE.Texture && tex !== this.shadowTex) {
+            if (tex instanceof THREE.Texture && tex !== this.shadowTex && !tex.userData?.sharedAsset) {
               tex.dispose();
             }
           }

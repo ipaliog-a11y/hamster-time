@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { describe, expect, it } from 'bun:test';
 import {
   CATALOG_BY_ID,
@@ -13,6 +15,7 @@ import {
   lampIntensityFromStep,
   pruneExpiredFloorFood,
 } from './catalog';
+import { KAYKIT_PROP_SPECS } from '../three/gltfPropLoader';
 
 describe('catalog grid & footprint helpers', () => {
   it('swaps width and depth on 90° and 270° rotations', () => {
@@ -58,6 +61,23 @@ describe('catalog grid & footprint helpers', () => {
     }
     for (const bedId of ['hideout_bed', 'plush_donut_bed', 'mushroom_house', 'cedar_cabin', 'canopy_bed']) {
       expect(CATALOG_BY_ID[bedId]?.interactiveRole).toBe('bed');
+    }
+  });
+});
+
+describe('KayKit CC0 glTF props', () => {
+  it('registers every KayKit prop in the catalog with existing public glTF assets', () => {
+    const publicRoot = path.resolve(import.meta.dirname, '../../public');
+    const propIds = Object.keys(KAYKIT_PROP_SPECS);
+    expect(propIds.length).toBe(10);
+
+    for (const id of propIds) {
+      const cat = CATALOG_BY_ID[id];
+      expect(cat).toBeDefined();
+      expect(cat.category).toBe('furniture');
+      const spec = KAYKIT_PROP_SPECS[id];
+      const gltfPath = path.join(publicRoot, spec.url.replace(/^\//, ''));
+      expect(fs.existsSync(gltfPath)).toBe(true);
     }
   });
 });

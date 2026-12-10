@@ -420,6 +420,98 @@ export const ItemThumbnail: React.FC<ItemThumbnailProps> = ({ item, size = 48 })
           <polygon points="14,16 34,16 24,9" fill={c2} />
         </g>
       )}
+      {item.id === 'kaykit_armchair' && (
+        <g>
+          <rect x="11" y="14" width="26" height="16" rx="4" fill={c1} />
+          <rect x="8" y="22" width="6" height="14" rx="2" fill={c1} />
+          <rect x="34" y="22" width="6" height="14" rx="2" fill={c1} />
+          <rect x="14" y="25" width="20" height="11" rx="2" fill={c1} />
+          <rect x="17" y="19" width="10" height="8" rx="2" fill={c2} transform="rotate(-8 22 23)" />
+          <rect x="12" y="36" width="3" height="4" fill="#6F4C35" />
+          <rect x="33" y="36" width="3" height="4" fill="#6F4C35" />
+        </g>
+      )}
+      {item.id === 'kaykit_cactus' && (
+        <g>
+          <polygon points="16,28 32,28 30,39 18,39" fill={c2} />
+          <rect x="21" y="11" width="6" height="18" rx="3" fill={c1} />
+          <path d="M21 21 H16 A2 2 0 0 1 14 19 V15" stroke={c1} strokeWidth="4" strokeLinecap="round" fill="none" />
+          <path d="M27 19 H32 A2 2 0 0 0 34 17 V14" stroke={c1} strokeWidth="4" strokeLinecap="round" fill="none" />
+        </g>
+      )}
+      {item.id === 'kaykit_table_lamp' && (
+        <g>
+          <polygon points="14,25 34,25 30,13 18,13" fill={c1} stroke={c2} strokeWidth="1.4" />
+          <rect x="22" y="25" width="4" height="10" fill={c2} />
+          <ellipse cx="24" cy="36" rx="8" ry="3" fill={c2} />
+        </g>
+      )}
+      {item.id === 'kaykit_cabinet' && (
+        <g>
+          <rect x="11" y="16" width="26" height="22" rx="2" fill={c1} />
+          <rect x="14" y="20" width="9" height="14" rx="1" fill={c2} fillOpacity="0.45" />
+          <rect x="25" y="20" width="9" height="14" rx="1" fill={c2} fillOpacity="0.45" />
+          <circle cx="21" cy="27" r="1.2" fill="#5A3D29" />
+          <circle cx="27" cy="27" r="1.2" fill="#5A3D29" />
+          <rect x="16" y="11" width="6" height="5" rx="1" fill="#6D8C6A" />
+          <circle cx="30" cy="13" r="3" fill={c2} />
+        </g>
+      )}
+      {item.id === 'kaykit_bed' && (
+        <g>
+          <rect x="8" y="16" width="5" height="22" rx="1.5" fill={c2} />
+          <rect x="35" y="23" width="5" height="15" rx="1.5" fill={c2} />
+          <rect x="12" y="24" width="24" height="10" rx="2" fill={c1} />
+          <rect x="13" y="20" width="8" height="5" rx="2" fill="#FAF4E8" />
+        </g>
+      )}
+      {item.id === 'kaykit_carrot_crate' && (
+        <g>
+          <ellipse cx="18" cy="18" rx="4" ry="7" fill={c1} transform="rotate(-18 18 18)" />
+          <ellipse cx="25" cy="17" rx="4" ry="7" fill={c1} />
+          <ellipse cx="31" cy="18" rx="4" ry="7" fill={c1} transform="rotate(18 31 18)" />
+          <circle cx="25" cy="11" r="2.5" fill="#5E8F4E" />
+          <rect x="10" y="21" width="28" height="17" rx="2" fill={c2} />
+          <line x1="10" y1="27" x2="38" y2="27" stroke="#6E4B2E" strokeWidth="1.5" />
+          <line x1="10" y1="33" x2="38" y2="33" stroke="#6E4B2E" strokeWidth="1.5" />
+        </g>
+      )}
+      {item.id === 'kaykit_lettuce_crate' && (
+        <g>
+          <circle cx="18" cy="19" r="6" fill={c1} />
+          <circle cx="25" cy="16" r="6.5" fill="#7DAE68" />
+          <circle cx="31" cy="19" r="5.5" fill={c1} />
+          <rect x="10" y="21" width="28" height="17" rx="2" fill={c2} />
+          <line x1="10" y1="27" x2="38" y2="27" stroke="#6E4B2E" strokeWidth="1.5" />
+          <line x1="10" y1="33" x2="38" y2="33" stroke="#6E4B2E" strokeWidth="1.5" />
+        </g>
+      )}
+      {item.id === 'kaykit_treat_jar' && (
+        <g>
+          <rect x="15" y="16" width="18" height="22" rx="4" fill={c1} fillOpacity="0.65" stroke={c1} strokeWidth="1.5" />
+          <rect x="17" y="11" width="14" height="5" rx="1.5" fill={c2} />
+          <circle cx="21" cy="31" r="2.2" fill="#6F4C35" />
+          <circle cx="26" cy="32" r="2.2" fill="#D49A48" />
+          <circle cx="24" cy="27" r="2" fill="#6F4C35" />
+        </g>
+      )}
+      {item.id === 'kaykit_cafe_table' && (
+        <g>
+          <ellipse cx="24" cy="21" rx="14" ry="5" fill={c1} />
+          <rect x="22" y="24" width="4" height="13" fill="#7A5234" />
+          <ellipse cx="24" cy="37" rx="8" ry="2.5" fill="#7A5234" />
+          <rect x="19" y="15" width="5" height="5" rx="1" fill={c2} />
+          <circle cx="29" cy="19" r="2.5" fill={c2} />
+        </g>
+      )}
+      {item.id === 'kaykit_kitchen_stool' && (
+        <g>
+          <ellipse cx="24" cy="20" rx="11" ry="4" fill={c1} />
+          <line x1="17" y1="23" x2="14" y2="38" stroke={c2} strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="31" y1="23" x2="34" y2="38" stroke={c2} strokeWidth="2.8" strokeLinecap="round" />
+          <line x1="16" y1="31" x2="32" y2="31" stroke={c2} strokeWidth="2" />
+        </g>
+      )}
     </svg>
   );
 };
