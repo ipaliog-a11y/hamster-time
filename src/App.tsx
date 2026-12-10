@@ -106,6 +106,8 @@ export default function App() {
   const petCoinCounterRef = useRef(0);
   const saveRef = useRef(save);
   saveRef.current = save;
+  const isSleepingRef = useRef(isSleeping);
+  isSleepingRef.current = isSleeping;
   const wheelGameRef = useRef(wheelGame);
   wheelGameRef.current = wheelGame;
   const forageGameRef = useRef(forageGame);
@@ -195,6 +197,7 @@ export default function App() {
       initial.placedItems,
       {
         onPetted: () => {
+          if (isSleepingRef.current) return;
           const isAuto = saveRef.current.autoCare;
           petCoinCounterRef.current += 1;
           const awardCoin = !isAuto && petCoinCounterRef.current % 3 === 0;
@@ -211,6 +214,51 @@ export default function App() {
             cozyAudio.playCoinChime(false);
             showToast('+3 Sunflower Coins from happy petting!', 'amber');
           }
+        },
+        onSleepPetStirred: (count, needed) => {
+          showToast(
+            `${saveRef.current.name} stirred in their sleep... (${count}/${needed})`,
+            'sky'
+          );
+        },
+        onWokeFromPetting: () => {
+          showToast(`${saveRef.current.name} woke up!`, 'amber');
+        },
+        onToyTapped: (itemId, tapCount, needed, startedPlaying, sleeping) => {
+          const item = CATALOG_BY_ID[itemId];
+          const toyName = item?.name ?? 'toy';
+          if (sleeping) {
+            showToast(
+              `${saveRef.current.name} is asleep — pet 3 times to wake them up!`,
+              'sky'
+            );
+            return;
+          }
+          if (startedPlaying) {
+            showToast(
+              `${saveRef.current.name} took interest in the ${toyName}!`,
+              'sage'
+            );
+          } else {
+            showToast(`Tapped ${toyName} (${tapCount}/${needed})`, 'amber');
+          }
+        },
+        onToyPlayed: (itemId) => {
+          const item = CATALOG_BY_ID[itemId];
+          setSave((prev) => ({
+            ...prev,
+            stats: {
+              ...prev.stats,
+              happiness: Math.min(100, prev.stats.happiness + 10),
+            },
+          }));
+          showToast(
+            `${saveRef.current.name} is happily playing with the ${item?.name ?? 'toy'}!`,
+            'sage'
+          );
+        },
+        onWheelGameTap: () => {
+          handleWheelSprintTapRef.current();
         },
         onTreatEaten: (treatId) => {
           const isAuto = saveRef.current.autoCare;
@@ -263,6 +311,7 @@ export default function App() {
           }
         },
         onSleepChanged: (sleeping) => {
+          isSleepingRef.current = sleeping;
           setIsSleeping(sleeping);
         },
         onAutonomousWheelComplete: () => {
@@ -270,7 +319,6 @@ export default function App() {
             ...prev,
             stats: {
               ...prev.stats,
-              happiness: Math.min(100, prev.stats.happiness + 12),
               sleepiness: Math.min(100, prev.stats.sleepiness + 5),
               thirst: Math.max(0, prev.stats.thirst - 3),
             },
@@ -598,6 +646,9 @@ export default function App() {
     engineRef.current?.setWheelGameSpeed(nextSpeed);
     setWheelGame(nextState);
   }, []);
+
+  const handleWheelSprintTapRef = useRef(handleWheelSprintTap);
+  handleWheelSprintTapRef.current = handleWheelSprintTap;
 
   const handleExitWheelGame = useCallback(() => {
     engineRef.current?.exitWheelGame();

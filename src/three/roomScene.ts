@@ -10,6 +10,22 @@ import {
   gridToWorldCenter,
   lampIntensityFromStep,
 } from '../game/catalog';
+import {
+  GAME_HITBOX_SPECS,
+  WorldAabb,
+  computeWorldAabb,
+  getPropHitboxSpec,
+  isPointInsideAnyAabb,
+  resolveCircleVsAabbs,
+} from '../game/hitboxes';
+import {
+  SLEEP_PETS_TO_WAKE,
+  TOY_TAPS_TO_PLAY,
+  ToyInteractiveRole,
+  isToyRole,
+  registerSleepPet,
+  registerToyTap,
+} from '../game/interactions';
 import { cozyAudio } from '../game/audio';
 import {
   CameraMode,
@@ -39,6 +55,17 @@ import {
 
 export interface RoomEngineCallbacks {
   onPetted: () => void;
+  onSleepPetStirred?: (count: number, needed: number) => void;
+  onWokeFromPetting?: () => void;
+  onToyTapped?: (
+    itemId: string,
+    tapCount: number,
+    needed: number,
+    startedPlaying: boolean,
+    sleeping: boolean
+  ) => void;
+  onToyPlayed?: (itemId: string, role: ToyInteractiveRole) => void;
+  onWheelGameTap?: () => void;
   onTreatEaten: (treatId: string) => void;
   onBowlSnackEaten: () => void;
   onDrankWater: () => void;
@@ -81,6 +108,7 @@ interface ForageSpawn {
   group: THREE.Group;
   treatMesh: THREE.Group;
   ringMesh: THREE.Mesh;
+  hitBox: THREE.Mesh;
   bobOffset: number;
 }
 
@@ -110,6 +138,9 @@ interface PlacedSceneObject {
   data: PlacedItem;
   build: FurnitureBuildResult;
   hitBox: THREE.Mesh;
+  aabb: WorldAabb;
+  tapCount: number;
+  tunnelWiggle: number;
   seesawAngle: number;
   seesawVel: number;
   ballPos: THREE.Vector3;
@@ -253,12 +284,18 @@ export class HamsterRoomEngine {
     | 'to_wheel'
     | 'auto_wheel'
     | 'to_ball'
+    | 'to_seesaw'
+    | 'playing_seesaw'
+    | 'to_tunnel'
+    | 'playing_tunnel'
     | 'wheel_game'
     | 'forage_game'
     | 'hug' = 'idle';
   private aiTarget = new THREE.Vector3(0.4, 0, 0.5);
   private aiTimer = 2.0;
   private activeTreatTarget: ActiveTreat | null = null;
+  private activeToyInstanceId: string | null = null;
+  private sleepPetCount = 0;
   private nibbleSoundTimer = 0;
   private sleepZTimer = 0;
   private wheelClickTimer = 0;
@@ -270,6 +307,7 @@ export class HamsterRoomEngine {
   private forageItems: ForageSpawn[] = [];
   private forageBeacon: THREE.Mesh | null = null;
   private forageBeaconMat: THREE.MeshBasicMaterial | null = null;
+  private forageBankHitBox: THREE.Mesh | null = null;
   private forageTargetId: number | null = null;
   private forageHeadingToBank = false;
   private forageCarrying = 0;
@@ -282,6 +320,7 @@ export class HamsterRoomEngine {
   // Dynamic Placed Furniture & Toys
   private placedMap = new Map<string, PlacedSceneObject>();
   private placedItemsList: PlacedItem[] = [];
+  private propAabbs: WorldAabb[] = [];
   private furnitureGroup = new THREE.Group();
 
   // Active Tossed Physics Treats & Particles
@@ -862,6 +901,7 @@ export class HamsterRoomEngine {
   public enterHugMode(): void {
     if (this.aiState === 'hug') return;
     if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
       this.callbacks.onSleepChanged(false);
     }
     this.hamsterSavedFloorPos.copy(this.hamsterPos);
@@ -989,9 +1029,23 @@ export class HamsterRoomEngine {
         if (cat.interactiveRole !== 'ball') {
           existing.build.group.position.set(center.x, 0, center.z);
           existing.build.group.rotation.y = THREE.MathUtils.degToRad(item.rotation);
+          existing.aabb = computeWorldAabb(
+            item.instanceId,
+            item.itemId,
+            center.x,
+            center.z,
+            item.rotation
+          );
         } else if (prevGridX !== item.gridX || prevGridZ !== item.gridZ) {
           existing.ballPos.set(center.x, 0, center.z);
           existing.build.group.position.set(center.x, 0, center.z);
+          existing.aabb = computeWorldAabb(
+            item.instanceId,
+            item.itemId,
+            center.x,
+            center.z,
+            item.rotation
+          );
         }
       } else {
         if (existing) {
@@ -1009,19 +1063,22 @@ export class HamsterRoomEngine {
         build.group.position.set(center.x, 0, center.z);
         build.group.rotation.y = THREE.MathUtils.degToRad(item.rotation);
 
-        const baseW = cat.gridWidth ?? 1;
-        const baseD = cat.gridDepth ?? 1;
-        const h = cat.walkable ? 0.14 : 0.95;
+        const hbSpec = getPropHitboxSpec(item.itemId);
         const hitBox = new THREE.Mesh(
-          new THREE.BoxGeometry(baseW * 0.92, h, baseD * 0.92),
+          new THREE.BoxGeometry(hbSpec.width, hbSpec.height, hbSpec.depth),
           new THREE.MeshBasicMaterial({ visible: false })
         );
-        hitBox.position.y = h * 0.5;
+        hitBox.position.set(
+          hbSpec.offsetX ?? 0,
+          hbSpec.offsetY ?? hbSpec.height * 0.5,
+          hbSpec.offsetZ ?? 0
+        );
         hitBox.userData = {
           role: 'placed_item',
           instanceId: item.instanceId,
           itemId: item.itemId,
           interactiveRole: cat.interactiveRole,
+          solid: hbSpec.solid,
         };
         build.group.add(hitBox);
 
@@ -1040,6 +1097,15 @@ export class HamsterRoomEngine {
           data: item,
           build,
           hitBox,
+          aabb: computeWorldAabb(
+            item.instanceId,
+            item.itemId,
+            center.x,
+            center.z,
+            item.rotation
+          ),
+          tapCount: 0,
+          tunnelWiggle: 0,
           seesawAngle: 0.14,
           seesawVel: 0,
           ballPos: new THREE.Vector3(center.x, 0, center.z),
@@ -1048,6 +1114,7 @@ export class HamsterRoomEngine {
         });
       }
     }
+    this.propAabbs = Array.from(this.placedMap.values()).map((entry) => entry.aabb);
     this.rebuildHouseStashVisuals();
   }
 
@@ -1163,6 +1230,7 @@ export class HamsterRoomEngine {
     }
 
     if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
       this.callbacks.onSleepChanged(false);
     }
     if (this.aiState !== 'wheel_game' && this.aiState !== 'forage_game') {
@@ -1178,6 +1246,7 @@ export class HamsterRoomEngine {
     const water = this.findPlacedByRole('water');
     if (!water || this.waterTankLevel <= 0.5) return false;
     if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
       this.callbacks.onSleepChanged(false);
     }
     const p = water.build.group.position;
@@ -1190,6 +1259,7 @@ export class HamsterRoomEngine {
   public commandToggleSleep(): boolean {
     if (this.aiState === 'wheel_game' || this.aiState === 'hug') return false;
     if (this.aiState === 'sleeping' || this.aiState === 'to_bed') {
+      this.sleepPetCount = 0;
       this.aiState = 'idle';
       this.aiTimer = 1.6;
       this.hamster.applyPetImpulse(0, 0, 0.5);
@@ -1232,6 +1302,7 @@ export class HamsterRoomEngine {
     const wheel = this.findPlacedByRole('wheel');
     if (!wheel) return false;
     if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
       this.callbacks.onSleepChanged(false);
     }
     this.aiState = 'wheel_game';
@@ -1274,6 +1345,7 @@ export class HamsterRoomEngine {
     if (this.aiState === 'hug') this.exitHugMode();
     if (this.aiState === 'wheel_game') this.exitWheelGame();
     if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
       this.callbacks.onSleepChanged(false);
     }
     this.clearForageArena();
@@ -1312,6 +1384,24 @@ export class HamsterRoomEngine {
     this.forageBeacon = new THREE.Mesh(beaconGeo, this.forageBeaconMat);
     this.forageBeacon.position.set(this.forageBankPos.x, 0.03, this.forageBankPos.z);
     this.forageGroup.add(this.forageBeacon);
+
+    // Dedicated 3D hitbox for the Seed Rush stash banking zone
+    this.forageBankHitBox = new THREE.Mesh(
+      new THREE.CylinderGeometry(
+        GAME_HITBOX_SPECS.forageBankRadius,
+        GAME_HITBOX_SPECS.forageBankRadius,
+        GAME_HITBOX_SPECS.forageBankHeight,
+        20
+      ),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    this.forageBankHitBox.position.set(
+      this.forageBankPos.x,
+      GAME_HITBOX_SPECS.forageBankHeight * 0.5,
+      this.forageBankPos.z
+    );
+    this.forageBankHitBox.userData = { role: 'forage_bank' };
+    this.forageGroup.add(this.forageBankHitBox);
 
     this.refillForageTreats(5);
     this.setCameraMode('room');
@@ -1389,18 +1479,24 @@ export class HamsterRoomEngine {
   private refillForageTreats(targetCount = 5): void {
     const candidates = this.getOpenForageTiles();
     let safety = 0;
-    while (this.forageItems.length < targetCount && safety < 40) {
+    while (this.forageItems.length < targetCount && safety < 48) {
       safety++;
       const tile = candidates[Math.floor(Math.random() * candidates.length)];
       const wx = THREE.MathUtils.clamp(tile.x + (Math.random() - 0.5) * 0.45, -2.4, 2.4);
       const wz = THREE.MathUtils.clamp(tile.z + (Math.random() - 0.5) * 0.45, -2.4, 2.4);
 
+      const insideProp = isPointInsideAnyAabb(
+        wx,
+        wz,
+        GAME_HITBOX_SPECS.forageTreatRadius * 0.75,
+        this.propAabbs
+      );
       const tooCloseToBank = Math.hypot(wx - this.forageBankPos.x, wz - this.forageBankPos.z) < 0.85;
       const tooCloseToHamster = Math.hypot(wx - this.hamsterPos.x, wz - this.hamsterPos.z) < 0.7;
       const tooCloseToOther = this.forageItems.some(
         (other) => Math.hypot(wx - other.pos.x, wz - other.pos.z) < 0.8
       );
-      if ((tooCloseToBank || tooCloseToHamster || tooCloseToOther) && safety < 28) {
+      if (insideProp || ((tooCloseToBank || tooCloseToHamster || tooCloseToOther) && safety < 32)) {
         continue;
       }
 
@@ -1414,6 +1510,7 @@ export class HamsterRoomEngine {
         ? 'carrot_coin'
         : 'sunflower_seed';
       const points = isGolden ? 24 : treatId === 'strawberry_slice' ? 14 : treatId === 'carrot_coin' ? 10 : 6;
+      const forageId = this.forageSeq++;
 
       const wrapper = new THREE.Group();
       wrapper.position.set(wx, 0, wz);
@@ -1447,9 +1544,23 @@ export class HamsterRoomEngine {
       ringMesh.position.y = 0.025;
       wrapper.add(ringMesh);
 
+      // Dedicated 3D raycast hitbox for clicking this forage treat
+      const hitBox = new THREE.Mesh(
+        new THREE.CylinderGeometry(
+          GAME_HITBOX_SPECS.forageTreatRadius,
+          GAME_HITBOX_SPECS.forageTreatRadius,
+          GAME_HITBOX_SPECS.forageTreatHeight,
+          14
+        ),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitBox.position.y = GAME_HITBOX_SPECS.forageTreatHeight * 0.5;
+      hitBox.userData = { role: 'forage_treat', forageId };
+      wrapper.add(hitBox);
+
       this.forageGroup.add(wrapper);
       this.forageItems.push({
-        id: this.forageSeq++,
+        id: forageId,
         treatId,
         isGolden,
         points,
@@ -1457,6 +1568,7 @@ export class HamsterRoomEngine {
         group: wrapper,
         treatMesh,
         ringMesh,
+        hitBox,
         bobOffset: Math.random() * Math.PI * 2,
       });
     }
@@ -1474,6 +1586,32 @@ export class HamsterRoomEngine {
       this.forageBeacon = null;
       this.forageBeaconMat = null;
     }
+    if (this.forageBankHitBox) {
+      this.forageGroup.remove(this.forageBankHitBox);
+      this.disposeObject3D(this.forageBankHitBox);
+      this.forageBankHitBox = null;
+    }
+  }
+
+  private handlePetWhileSleeping(worldPos?: THREE.Vector3): void {
+    const outcome = registerSleepPet(this.sleepPetCount);
+    this.sleepPetCount = outcome.nextCount;
+    this.hamster.applyPetImpulse(0, 0, outcome.wokeUp ? 0.55 : 0.25);
+
+    if (outcome.wokeUp) {
+      this.aiState = 'idle';
+      this.aiTimer = 1.8;
+      cozyAudio.playHappyChirp(1);
+      this.callbacks.onSleepChanged(false);
+      this.callbacks.onWokeFromPetting?.();
+    } else {
+      cozyAudio.playSleepySigh();
+      const px = worldPos?.x ?? this.hamsterPos.x;
+      const py = worldPos?.y ?? this.hamsterPos.y + 0.45;
+      const pz = worldPos?.z ?? this.hamsterPos.z;
+      this.spawnParticles(px, py + 0.05, pz, 'zzz', 1);
+      this.callbacks.onSleepPetStirred?.(outcome.nextCount, SLEEP_PETS_TO_WAKE);
+    }
   }
 
   public triggerPetFromButton(): void {
@@ -1483,8 +1621,8 @@ export class HamsterRoomEngine {
       return;
     }
     if (this.aiState === 'sleeping') {
-      this.callbacks.onSleepChanged(false);
-      this.aiState = 'idle';
+      this.handlePetWhileSleeping();
+      return;
     }
     this.hamster.triggerFullFurRuffle();
     this.spawnParticles(
@@ -1634,11 +1772,7 @@ export class HamsterRoomEngine {
   }
 
   private beginPullSqueeze(hit: THREE.Intersection): void {
-    if (this.interactionMode === 'care') {
-      if (this.aiState === 'sleeping') {
-        this.callbacks.onSleepChanged(false);
-        this.aiState = 'idle';
-      }
+    if (this.interactionMode === 'care' && this.aiState !== 'sleeping') {
       this.aiTimer = Math.max(this.aiTimer, 2.2);
       if (this.aiState === 'wander' || this.aiState === 'auto_wheel') {
         if (this.aiState === 'auto_wheel') this.hamsterPos.y = 0;
@@ -1683,6 +1817,11 @@ export class HamsterRoomEngine {
     const intensity = this.interactionMode === 'hug' ? 0.95 : 0.78;
     this.hamster.applyFurTouch(hit.point, _hugDragVel, hit.object, intensity, hit.uv);
 
+    // Petting / hovering while sleeping must not increase happiness
+    if (this.aiState === 'sleeping') {
+      return;
+    }
+
     if (movedDistSq > 0.00008 && Math.random() < 0.18) {
       this.spawnParticles(hit.point.x, hit.point.y + 0.06, hit.point.z, 'sparkle', 1);
     }
@@ -1691,6 +1830,14 @@ export class HamsterRoomEngine {
       this.petSoundCooldown = 0.38;
       this.callbacks.onPetted();
     }
+  }
+
+  private getForageHitBoxes(): THREE.Object3D[] {
+    const boxes: THREE.Object3D[] = this.forageItems.map((item) => item.hitBox);
+    if (this.forageBankHitBox) {
+      boxes.push(this.forageBankHitBox);
+    }
+    return boxes;
   }
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -1712,17 +1859,55 @@ export class HamsterRoomEngine {
       return;
     }
 
+    // Wheel Sprint mini-game: clicking the wheel or hamster 3D hitbox triggers a sprint tap!
+    if (this.interactionMode === 'wheel_game') {
+      const wheel = this.findPlacedByRole('wheel');
+      const targets: THREE.Object3D[] = [...this.hamster.furTouchTargets, this.hamster.hitProxy];
+      if (wheel) targets.push(wheel.hitBox);
+      const hits = this.raycaster.intersectObjects(targets, false);
+      if (hits.length > 0) {
+        this.callbacks.onWheelGameTap?.();
+      }
+      return;
+    }
+
     if (this.interactionMode === 'forage_game') {
+      // First raycast directly against 3D forage treat & bank hitboxes
+      const forageHits = this.raycaster.intersectObjects(this.getForageHitBoxes(), false);
+      if (forageHits.length > 0) {
+        const hitRole = forageHits[0].object.userData.role as string;
+        if (hitRole === 'forage_bank') {
+          if (this.forageCarrying > 0) {
+            this.commandForageBank();
+          }
+          return;
+        }
+        if (hitRole === 'forage_treat') {
+          const forageId = forageHits[0].object.userData.forageId as number;
+          const picked = this.forageItems.find((item) => item.id === forageId);
+          if (picked) {
+            if (this.forageCarrying >= this.forageMaxCarry) {
+              this.commandForageBank();
+            } else {
+              this.forageTargetId = picked.id;
+              this.forageHeadingToBank = false;
+              cozyAudio.playWoodTap(1.15);
+              this.spawnParticles(picked.pos.x, 0.25, picked.pos.z, 'sparkle', 2);
+            }
+          }
+          return;
+        }
+      }
+
+      // Friendly floor-plane proximity fallback for near-miss clicks
       if (this.raycaster.ray.intersectPlane(_floorPlane, _v1)) {
-        // Click near Hideout / bank beacon while carrying treats to bank stash
         const distToBank = Math.hypot(_v1.x - this.forageBankPos.x, _v1.z - this.forageBankPos.z);
         if (this.forageCarrying > 0 && distToBank < 0.95) {
           this.commandForageBank();
           return;
         }
-        // Otherwise pick closest glowing treat within generous click radius
         let picked: ForageSpawn | null = null;
-        let bestDist = 1.05;
+        let bestDist = 0.85;
         for (const item of this.forageItems) {
           const d = Math.hypot(_v1.x - item.pos.x, _v1.z - item.pos.z);
           if (d < bestDist) {
@@ -1815,19 +2000,22 @@ export class HamsterRoomEngine {
         }
         this.hamster.updatePullSqueeze(_pullDelta);
 
-        if (this.pullMovedEnough && Math.random() < 0.14) {
-          this.spawnParticles(
-            _pullStartWorld.x,
-            _pullStartWorld.y + 0.08,
-            _pullStartWorld.z,
-            'heart',
-            1
-          );
-        }
-        if (this.pullMovedEnough && this.petSoundCooldown <= 0) {
-          cozyAudio.playSoftPurr();
-          this.petSoundCooldown = 0.34;
-          this.callbacks.onPetted();
+        // Do not emit hearts or increase happiness while sleeping
+        if (this.aiState !== 'sleeping') {
+          if (this.pullMovedEnough && Math.random() < 0.14) {
+            this.spawnParticles(
+              _pullStartWorld.x,
+              _pullStartWorld.y + 0.08,
+              _pullStartWorld.z,
+              'heart',
+              1
+            );
+          }
+          if (this.pullMovedEnough && this.petSoundCooldown <= 0) {
+            cozyAudio.playSoftPurr();
+            this.petSoundCooldown = 0.34;
+            this.callbacks.onPetted();
+          }
         }
       }
       return;
@@ -1869,6 +2057,21 @@ export class HamsterRoomEngine {
         this.hasHoverFurHit = false;
         this.renderer.domElement.style.cursor = 'grab';
       }
+      return;
+    }
+
+    if (this.interactionMode === 'forage_game') {
+      const forageHits = this.raycaster.intersectObjects(this.getForageHitBoxes(), false);
+      this.renderer.domElement.style.cursor = forageHits.length > 0 ? 'pointer' : 'default';
+      return;
+    }
+
+    if (this.interactionMode === 'wheel_game') {
+      const wheel = this.findPlacedByRole('wheel');
+      const targets: THREE.Object3D[] = [...this.hamster.furTouchTargets, this.hamster.hitProxy];
+      if (wheel) targets.push(wheel.hitBox);
+      const hits = this.raycaster.intersectObjects(targets, false);
+      this.renderer.domElement.style.cursor = hits.length > 0 ? 'pointer' : 'default';
       return;
     }
 
@@ -1933,6 +2136,22 @@ export class HamsterRoomEngine {
       this.isPullSqueezeDrag = false;
       this.controls.enabled = true;
       this.hamster.endPullSqueeze();
+
+      if (this.aiState === 'sleeping') {
+        if (!this.pullMovedEnough && this.pullGrabbedMesh) {
+          this.hamster.applyGentlePat(
+            _pullStartWorld,
+            _pullNormalWorld,
+            this.pullGrabbedMesh,
+            this.pullGrabbedUv
+          );
+        }
+        this.handlePetWhileSleeping(_pullStartWorld);
+        this.pullGrabbedMesh = null;
+        this.pullGrabbedUv = undefined;
+        this.renderer.domElement.style.cursor = 'grab';
+        return;
+      }
 
       if (!this.pullMovedEnough && this.pullGrabbedMesh) {
         // Quick tap: gentle localized plush pat + tangent fur ripple
@@ -2013,8 +2232,8 @@ export class HamsterRoomEngine {
       const obj = this.placedMap.get(instId);
       if (!obj) return;
 
-      if (role === 'wheel') {
-        this.callbacks.onClickedWheel();
+      if (isToyRole(role)) {
+        this.handleToyTap(instId, role, obj);
       } else if (role === 'water') {
         this.commandDrink();
       } else if (role === 'bed') {
@@ -2026,17 +2245,102 @@ export class HamsterRoomEngine {
         obj.data = { ...obj.data, lampOn: nextOn, lampIntensityStep: step };
         this.callbacks.onLampUpdated?.(instId, nextOn, step, false);
         this.callbacks.onClickedLamp?.();
-      } else if (role === 'ball') {
-        const angle = Math.random() * Math.PI * 2;
-        obj.ballVel.set(Math.cos(angle) * 2.6, 0, Math.sin(angle) * 2.6);
-        cozyAudio.playWoodTap(1.35);
-        this.spawnParticles(obj.ballPos.x, 0.35, obj.ballPos.z, 'sparkle', 3);
-      } else if (role === 'seesaw') {
-        obj.seesawVel += obj.seesawAngle > 0 ? -4.2 : 4.2;
-        cozyAudio.playWoodTap(0.85);
       }
     }
   };
+
+  private handleToyTap(instId: string, role: ToyInteractiveRole, obj: PlacedSceneObject): void {
+    // Tactile toy reaction on every tap (never increases happiness on its own)
+    if (role === 'ball') {
+      const angle = Math.random() * Math.PI * 2;
+      obj.ballVel.set(Math.cos(angle) * 2.4, 0, Math.sin(angle) * 2.4);
+      cozyAudio.playWoodTap(1.35);
+      this.spawnParticles(obj.ballPos.x, 0.35, obj.ballPos.z, 'sparkle', 2);
+    } else if (role === 'seesaw') {
+      obj.seesawVel += obj.seesawAngle > 0 ? -4.2 : 4.2;
+      cozyAudio.playWoodTap(0.85);
+      const p = obj.build.group.position;
+      this.spawnParticles(p.x, 0.35, p.z, 'sparkle', 2);
+    } else if (role === 'tunnel') {
+      obj.tunnelWiggle = 1.0;
+      cozyAudio.playWoodTap(1.05);
+      const p = obj.build.group.position;
+      this.spawnParticles(p.x, 0.42, p.z, 'sparkle', 2);
+    } else if (role === 'wheel') {
+      this.wheelAngularVel = Math.max(this.wheelAngularVel, 4.2);
+      cozyAudio.playWoodTap(1.2);
+      const p = obj.build.group.position;
+      this.spawnParticles(p.x, 0.72, p.z, 'sparkle', 2);
+    }
+
+    // If sleeping, the hamster stays asleep and does not gain happiness
+    if (this.aiState === 'sleeping') {
+      this.callbacks.onToyTapped?.(obj.data.itemId, obj.tapCount, TOY_TAPS_TO_PLAY, false, true);
+      return;
+    }
+
+    if (this.aiState === 'wheel_game' || this.aiState === 'forage_game' || this.aiState === 'hug') {
+      return;
+    }
+
+    const outcome = registerToyTap(obj.tapCount);
+    obj.tapCount = outcome.nextCount;
+
+    if (outcome.shouldStartPlaying) {
+      this.commandPlayWithToy(instId, role, obj);
+      this.callbacks.onToyTapped?.(
+        obj.data.itemId,
+        TOY_TAPS_TO_PLAY,
+        TOY_TAPS_TO_PLAY,
+        true,
+        false
+      );
+    } else {
+      this.callbacks.onToyTapped?.(
+        obj.data.itemId,
+        outcome.nextCount,
+        TOY_TAPS_TO_PLAY,
+        false,
+        false
+      );
+    }
+  }
+
+  private commandPlayWithToy(
+    instId: string,
+    role: ToyInteractiveRole,
+    obj: PlacedSceneObject
+  ): void {
+    if (this.aiState === 'auto_wheel' && this.activeToyInstanceId !== instId) {
+      this.hamsterPos.y = 0;
+    }
+    this.activeToyInstanceId = instId;
+    cozyAudio.playHappyChirp(1);
+
+    if (role === 'wheel') {
+      const wp = obj.build.group.position;
+      this.aiTarget.set(
+        THREE.MathUtils.clamp(wp.x, -2.4, 2.4),
+        0,
+        THREE.MathUtils.clamp(wp.z + 0.55, -2.4, 2.4)
+      );
+      this.aiState = 'to_wheel';
+    } else if (role === 'ball') {
+      this.aiTarget.set(obj.ballPos.x, 0, obj.ballPos.z);
+      this.aiState = 'to_ball';
+      this.aiTimer = 5.0;
+    } else if (role === 'seesaw') {
+      const p = obj.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z);
+      this.aiState = 'to_seesaw';
+      this.aiTimer = 5.0;
+    } else if (role === 'tunnel') {
+      const p = obj.build.group.position;
+      this.aiTarget.set(p.x, 0, p.z);
+      this.aiState = 'to_tunnel';
+      this.aiTimer = 5.0;
+    }
+  }
 
   private performPetStroke(
     dx: number,
@@ -2045,8 +2349,11 @@ export class HamsterRoomEngine {
     worldHit?: THREE.Vector3
   ): void {
     if (this.aiState === 'sleeping') {
-      this.callbacks.onSleepChanged(false);
-      this.aiState = 'idle';
+      if (this.petSoundCooldown <= 0) {
+        this.petSoundCooldown = 0.35;
+        this.handlePetWhileSleeping(worldHit);
+      }
+      return;
     }
     this.hamster.applyPetImpulse(dx, dz, intensity);
     if (worldHit) {
@@ -2144,16 +2451,7 @@ export class HamsterRoomEngine {
   private isPointBlocked(x: number, z: number): boolean {
     const limit = GRID_SIZE / 2 - 0.46;
     if (Math.abs(x) > limit || Math.abs(z) > limit) return true;
-    for (const entry of this.placedMap.values()) {
-      const cat = CATALOG_BY_ID[entry.data.itemId];
-      if (!cat || cat.walkable || cat.interactiveRole === 'ball') continue;
-      const p = entry.build.group.position;
-      const { w, d } = getItemFootprint(cat, entry.data.rotation);
-      if (Math.abs(x - p.x) < w * 0.48 + 0.18 && Math.abs(z - p.z) < d * 0.48 + 0.18) {
-        return true;
-      }
-    }
-    return false;
+    return isPointInsideAnyAabb(x, z, GAME_HITBOX_SPECS.hamsterRadius + 0.08, this.propAabbs);
   }
 
   private pickRandomWalkTarget(): void {
@@ -2396,12 +2694,28 @@ export class HamsterRoomEngine {
         treat.pos.z = Math.sign(treat.pos.z) * wallLim;
         treat.vel.z *= -0.5;
       }
+      if (treat.pos.y < 0.7) {
+        const hit = resolveCircleVsAabbs(
+          treat.pos.x,
+          treat.pos.z,
+          GAME_HITBOX_SPECS.treatRadius,
+          this.propAabbs
+        );
+        if (hit.collided) {
+          treat.pos.x = hit.x;
+          treat.pos.z = hit.z;
+          const vn = treat.vel.x * hit.hitNormalX + treat.vel.z * hit.hitNormalZ;
+          if (vn < 0) {
+            treat.vel.x -= 1.45 * vn * hit.hitNormalX;
+            treat.vel.z -= 1.45 * vn * hit.hitNormalZ;
+          }
+        }
+      }
       treat.mesh.position.copy(treat.pos);
     }
   }
 
   private updateInteractiveToys(dt: number): void {
-    const wallLim = GRID_SIZE / 2 - 0.32;
     for (const entry of this.placedMap.values()) {
       if (entry.build.wheelDrum) {
         if (this.aiState === 'wheel_game') {
@@ -2416,13 +2730,24 @@ export class HamsterRoomEngine {
         entry.build.wheelDrum.rotation.z -= this.wheelAngularVel * dt;
       }
 
+      if (entry.tunnelWiggle > 0.005) {
+        entry.tunnelWiggle = Math.max(0, entry.tunnelWiggle - dt * 2.6);
+        entry.build.group.rotation.z =
+          Math.sin(this.clock.elapsedTime * 28) * 0.045 * entry.tunnelWiggle;
+      } else if (entry.build.group.rotation.z !== 0) {
+        entry.build.group.rotation.z = 0;
+      }
+
       if (entry.build.seesawPlank) {
         const distToHam = Math.hypot(
           this.hamsterPos.x - entry.build.group.position.x,
           this.hamsterPos.z - entry.build.group.position.z
         );
-        if (distToHam < 0.72 && this.aiState === 'wander') {
-          entry.seesawVel += Math.sin(this.clock.elapsedTime * 5) * 4.5 * dt;
+        if (
+          (distToHam < 0.72 && this.aiState === 'wander') ||
+          (this.aiState === 'playing_seesaw' && this.activeToyInstanceId === entry.data.instanceId)
+        ) {
+          entry.seesawVel += Math.sin(this.clock.elapsedTime * 6.5) * 6.0 * dt;
         }
         const acc = -16 * entry.seesawAngle - 3.2 * entry.seesawVel;
         entry.seesawVel += acc * dt;
@@ -2450,15 +2775,22 @@ export class HamsterRoomEngine {
           entry.ballPos.addScaledVector(entry.ballVel, dt);
           entry.ballVel.multiplyScalar(Math.exp(-2.1 * dt));
 
-          if (Math.abs(entry.ballPos.x) > wallLim) {
-            entry.ballPos.x = Math.sign(entry.ballPos.x) * wallLim;
-            entry.ballVel.x *= -0.72;
-            cozyAudio.playWoodTap(1.4);
-          }
-          if (Math.abs(entry.ballPos.z) > wallLim) {
-            entry.ballPos.z = Math.sign(entry.ballPos.z) * wallLim;
-            entry.ballVel.z *= -0.72;
-            cozyAudio.playWoodTap(1.4);
+          const hit = resolveCircleVsAabbs(
+            entry.ballPos.x,
+            entry.ballPos.z,
+            GAME_HITBOX_SPECS.ballRadius,
+            this.propAabbs,
+            { ignoreInstanceId: entry.data.instanceId }
+          );
+          if (hit.collided) {
+            entry.ballPos.x = hit.x;
+            entry.ballPos.z = hit.z;
+            const vn = entry.ballVel.x * hit.hitNormalX + entry.ballVel.z * hit.hitNormalZ;
+            if (vn < 0) {
+              entry.ballVel.x -= 1.72 * vn * hit.hitNormalX;
+              entry.ballVel.z -= 1.72 * vn * hit.hitNormalZ;
+              cozyAudio.playWoodTap(1.4);
+            }
           }
 
           entry.build.group.position.set(entry.ballPos.x, 0, entry.ballPos.z);
@@ -2603,7 +2935,8 @@ export class HamsterRoomEngine {
 
       if (this.forageHeadingToBank && this.forageCarrying > 0) {
         this.aiTarget.copy(this.forageBankPos);
-        const reached = this.steerTowardTarget(dt, scurrySpeed);
+        const bed = this.findPlacedByRole('bed');
+        const reached = this.steerTowardTarget(dt, scurrySpeed, bed?.data.instanceId ?? null);
         moveSpeed = scurrySpeed;
         this.hamsterPose = 'walk';
         if (reached) {
@@ -2714,7 +3047,8 @@ export class HamsterRoomEngine {
         }
       }
     } else if (this.aiState === 'carry_to_house') {
-      const reached = this.steerTowardTarget(dt, 1.75);
+      const bed = this.findPlacedByRole('bed');
+      const reached = this.steerTowardTarget(dt, 1.75, bed?.data.instanceId ?? null);
       moveSpeed = 1.4;
       this.hamsterPose = 'walk';
       if (reached) {
@@ -2729,7 +3063,8 @@ export class HamsterRoomEngine {
         this.aiTimer = 1.6;
       }
     } else if (this.aiState === 'to_house_snack') {
-      const reached = this.steerTowardTarget(dt, 1.5);
+      const bed = this.findPlacedByRole('bed');
+      const reached = this.steerTowardTarget(dt, 1.5, bed?.data.instanceId ?? null);
       moveSpeed = 1.25;
       this.hamsterPose = 'walk';
       if (reached) {
@@ -2789,7 +3124,8 @@ export class HamsterRoomEngine {
         this.aiTimer = 1.8;
       }
     } else if (this.aiState === 'to_bowl') {
-      const reached = this.steerTowardTarget(dt, 1.4);
+      const bowl = this.findPlacedByRole('food');
+      const reached = this.steerTowardTarget(dt, 1.4, bowl?.data.instanceId ?? null);
       moveSpeed = 1.15;
       this.hamsterPose = 'walk';
       if (reached) {
@@ -2814,7 +3150,8 @@ export class HamsterRoomEngine {
         this.aiTimer = 2.0;
       }
     } else if (this.aiState === 'to_water') {
-      const reached = this.steerTowardTarget(dt, 1.5);
+      const water = this.findPlacedByRole('water');
+      const reached = this.steerTowardTarget(dt, 1.5, water?.data.instanceId ?? null);
       moveSpeed = 1.2;
       this.hamsterPose = 'walk';
       if (reached) {
@@ -2841,10 +3178,12 @@ export class HamsterRoomEngine {
         this.aiTimer = 1.8;
       }
     } else if (this.aiState === 'to_bed') {
-      const reached = this.steerTowardTarget(dt, 1.25);
+      const bed = this.findPlacedByRole('bed');
+      const reached = this.steerTowardTarget(dt, 1.25, bed?.data.instanceId ?? null);
       moveSpeed = 1.0;
       this.hamsterPose = 'walk';
       if (reached) {
+        this.sleepPetCount = 0;
         this.aiState = 'sleeping';
         this.aiTimer = 8.0 + Math.random() * 5.0; // voluntary nap length if not drowsy
         this.hamster.triggerCheekPuff(0);
@@ -2861,31 +3200,41 @@ export class HamsterRoomEngine {
       }
       // Wake up autonomously once well-rested!
       if (this.latestStats.sleepiness < 14 && this.aiTimer <= 0) {
+        this.sleepPetCount = 0;
         this.aiState = 'idle';
         this.aiTimer = 2.0;
         this.hamster.applyPetImpulse(0, 0, 0.5);
         this.callbacks.onSleepChanged(false);
       }
     } else if (this.aiState === 'to_wheel') {
-      const wheel = this.findPlacedByRole('wheel');
+      const wheel =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('wheel');
       if (!wheel) {
+        this.activeToyInstanceId = null;
         this.aiState = 'idle';
       } else {
-        const reached = this.steerTowardTarget(dt, 1.55);
+        const reached = this.steerTowardTarget(dt, 1.55, wheel.data.instanceId);
         moveSpeed = 1.25;
         this.hamsterPose = 'walk';
         if (reached) {
+          this.activeToyInstanceId = wheel.data.instanceId;
           this.placeHamsterInWheel(wheel);
           this.aiState = 'auto_wheel';
           this.aiTimer = 5.5 + Math.random() * 3.5;
           this.wheelClickTimer = 0.2;
-          cozyAudio.playHappyChirp(1);
+          cozyAudio.playHappyChirp(2);
+          this.spawnParticles(this.hamsterPos.x, 0.5, this.hamsterPos.z, 'heart', 2);
+          this.callbacks.onToyPlayed?.(wheel.data.itemId, 'wheel');
         }
       }
     } else if (this.aiState === 'auto_wheel') {
-      const wheel = this.findPlacedByRole('wheel');
+      const wheel =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('wheel');
       if (!wheel) {
         this.hamsterPos.y = 0;
+        this.activeToyInstanceId = null;
         this.aiState = 'idle';
       } else {
         this.placeHamsterInWheel(wheel);
@@ -2902,19 +3251,23 @@ export class HamsterRoomEngine {
           this.hamster.applyPetImpulse(0, 0, 0.55);
           this.spawnParticles(this.hamsterPos.x, 0.45, this.hamsterPos.z, 'heart', 2);
           this.callbacks.onAutonomousWheelComplete();
+          this.activeToyInstanceId = null;
           this.aiState = 'idle';
           this.aiTimer = 2.2;
         }
       }
     } else if (this.aiState === 'to_ball') {
-      const ball = this.findPlacedByRole('ball');
+      const ball =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('ball');
       this.aiTimer -= dt;
       if (!ball || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
         this.aiState = 'idle';
         this.aiTimer = 1.8;
       } else {
         this.aiTarget.set(ball.ballPos.x, 0, ball.ballPos.z);
-        const reached = this.steerTowardTarget(dt, 1.75);
+        const reached = this.steerTowardTarget(dt, 1.75, ball.data.instanceId);
         moveSpeed = 1.4;
         this.hamsterPose = 'walk';
         if (reached || this.hamsterPos.distanceTo(ball.ballPos) < 0.5) {
@@ -2922,11 +3275,115 @@ export class HamsterRoomEngine {
             ball.ballPos.z - this.hamsterPos.z,
             ball.ballPos.x - this.hamsterPos.x
           );
-          ball.ballVel.set(Math.cos(ang) * 2.2, 0, Math.sin(ang) * 2.2);
-          cozyAudio.playHappyChirp(1);
+          ball.ballVel.set(Math.cos(ang) * 2.5, 0, Math.sin(ang) * 2.5);
+          this.hamster.triggerHappyHop(0.8);
+          cozyAudio.playHappyChirp(2);
+          this.spawnParticles(this.hamsterPos.x, 0.48, this.hamsterPos.z, 'heart', 3);
+          this.callbacks.onToyPlayed?.(ball.data.itemId, 'ball');
+          this.activeToyInstanceId = null;
           this.aiState = 'idle';
           this.aiTimer = 2.0;
         }
+      }
+    } else if (this.aiState === 'to_seesaw') {
+      const seesaw =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('seesaw');
+      this.aiTimer -= dt;
+      if (!seesaw || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const sp = seesaw.build.group.position;
+        this.aiTarget.set(sp.x, 0, sp.z);
+        const reached = this.steerTowardTarget(dt, 1.6, seesaw.data.instanceId);
+        moveSpeed = 1.3;
+        this.hamsterPose = 'walk';
+        if (reached || Math.hypot(this.hamsterPos.x - sp.x, this.hamsterPos.z - sp.z) < 0.45) {
+          this.activeToyInstanceId = seesaw.data.instanceId;
+          this.aiState = 'playing_seesaw';
+          this.aiTimer = 3.2;
+          seesaw.seesawVel += 4.5;
+          this.hamster.triggerHappyHop(0.75);
+          cozyAudio.playHappyChirp(2);
+          this.spawnParticles(sp.x, 0.5, sp.z, 'heart', 3);
+          this.callbacks.onToyPlayed?.(seesaw.data.itemId, 'seesaw');
+        }
+      }
+    } else if (this.aiState === 'playing_seesaw') {
+      const seesaw =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('seesaw');
+      this.aiTimer -= dt;
+      if (!seesaw || this.aiTimer <= 0) {
+        this.hamsterPos.y = 0;
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 2.0;
+      } else {
+        const sp = seesaw.build.group.position;
+        const rotY = seesaw.build.group.rotation.y;
+        const sway = Math.sin(this.clock.elapsedTime * 3.8) * 0.32;
+        this.hamsterPos.set(
+          sp.x + Math.cos(rotY) * sway,
+          0.22 + Math.abs(Math.sin(seesaw.seesawAngle)) * 0.14,
+          sp.z - Math.sin(rotY) * sway
+        );
+        this.hamsterYaw = rotY + (sway >= 0 ? Math.PI / 2 : -Math.PI / 2);
+        this.hamsterPose = 'walk';
+        moveSpeed = 1.1;
+      }
+    } else if (this.aiState === 'to_tunnel') {
+      const tunnel =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('tunnel');
+      this.aiTimer -= dt;
+      if (!tunnel || this.aiTimer <= 0) {
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      } else {
+        const tp = tunnel.build.group.position;
+        this.aiTarget.set(tp.x, 0, tp.z);
+        const reached = this.steerTowardTarget(dt, 1.65, tunnel.data.instanceId);
+        moveSpeed = 1.35;
+        this.hamsterPose = 'walk';
+        if (reached || Math.hypot(this.hamsterPos.x - tp.x, this.hamsterPos.z - tp.z) < 0.5) {
+          this.activeToyInstanceId = tunnel.data.instanceId;
+          this.aiState = 'playing_tunnel';
+          this.aiTimer = 3.2;
+          tunnel.tunnelWiggle = 0.85;
+          this.hamster.triggerHappyHop(0.7);
+          cozyAudio.playHappyChirp(2);
+          this.spawnParticles(tp.x, 0.52, tp.z, 'heart', 3);
+          this.callbacks.onToyPlayed?.(tunnel.data.itemId, 'tunnel');
+        }
+      }
+    } else if (this.aiState === 'playing_tunnel') {
+      const tunnel =
+        (this.activeToyInstanceId ? this.placedMap.get(this.activeToyInstanceId) : null) ??
+        this.findPlacedByRole('tunnel');
+      this.aiTimer -= dt;
+      if (!tunnel || this.aiTimer <= 0) {
+        this.hamsterPos.y = 0;
+        this.activeToyInstanceId = null;
+        this.aiState = 'idle';
+        this.aiTimer = 2.0;
+      } else {
+        const tp = tunnel.build.group.position;
+        const rotY = tunnel.build.group.rotation.y;
+        const isBridge = tunnel.data.itemId === 'climbing_bridge';
+        const pass = Math.sin(this.clock.elapsedTime * 3.4) * 0.55;
+        const archY = isBridge ? Math.max(0, Math.cos(pass * 2.2) * 0.28) : 0.02;
+        this.hamsterPos.set(
+          tp.x + Math.cos(rotY) * pass,
+          archY,
+          tp.z - Math.sin(rotY) * pass
+        );
+        this.hamsterYaw = rotY + (Math.cos(this.clock.elapsedTime * 3.4) >= 0 ? Math.PI / 2 : -Math.PI / 2);
+        this.hamsterPose = 'walk';
+        moveSpeed = 1.45;
       }
     } else if (this.aiState === 'wander') {
       const reached = this.steerTowardTarget(dt, 1.15);
@@ -2952,7 +3409,11 @@ export class HamsterRoomEngine {
     this.hamster.update(dt, this.hamsterPose, moveSpeed, wheelRpm);
   }
 
-  private steerTowardTarget(dt: number, speed: number): boolean {
+  private steerTowardTarget(
+    dt: number,
+    speed: number,
+    ignoreInstanceId: string | null = null
+  ): boolean {
     _v2.subVectors(this.aiTarget, this.hamsterPos);
     _v2.y = 0;
     const dist = _v2.length();
@@ -2966,6 +3427,18 @@ export class HamsterRoomEngine {
 
     const step = Math.min(dist, speed * dt);
     _v3.copy(this.hamsterPos).addScaledVector(_v2.normalize(), step);
+
+    // Resolve floor movement against all solid prop hitboxes (sliding smoothly around obstacles)
+    const resolved = resolveCircleVsAabbs(
+      _v3.x,
+      _v3.z,
+      GAME_HITBOX_SPECS.hamsterRadius,
+      this.propAabbs,
+      { ignoreInstanceId }
+    );
+    _v3.x = resolved.x;
+    _v3.z = resolved.z;
+
     this.clampToRoom(_v3);
     this.hamsterPos.copy(_v3);
     return false;
