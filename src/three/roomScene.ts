@@ -5,6 +5,8 @@ import {
   CATALOG_BY_ID,
   GRID_SIZE,
   calculateForageMultiplier,
+  getBreedBehaviorProfile,
+  getCircadianActivityProfile,
   getItemFootprint,
   getOccupiedCells,
   gridToWorldCenter,
@@ -283,6 +285,7 @@ export class HamsterRoomEngine {
 
   // Hamster & Autonomous AI
   private hamster!: ProceduralHamster;
+  private breedId: HamsterBreedId = 'syrian';
   private hamsterPos = new THREE.Vector3(0.4, 0, 0.5);
   private hamsterSavedFloorPos = new THREE.Vector3(0.4, 0, 0.5);
   private hamsterYaw = 0.45;
@@ -290,6 +293,10 @@ export class HamsterRoomEngine {
   private aiState:
     | 'idle'
     | 'wander'
+    | 'grooming'
+    | 'stretching'
+    | 'meerkat'
+    | 'pancake_lounge'
     | 'to_treat'
     | 'eating'
     | 'to_stash_treat'
@@ -317,6 +324,7 @@ export class HamsterRoomEngine {
   private activeToyInstanceId: string | null = null;
   private sleepPetCount = 0;
   private nibbleSoundTimer = 0;
+  private groomSoundTimer = 0;
   private sleepZTimer = 0;
   private wheelClickTimer = 0;
   private currentWheelSpeed = 0;
@@ -403,6 +411,7 @@ export class HamsterRoomEngine {
   ) {
     this.container = container;
     this.callbacks = callbacks;
+    this.breedId = initialBreed;
     this.isSoftwareGl = detectSoftwareGl();
 
     try {
@@ -842,6 +851,7 @@ export class HamsterRoomEngine {
   // ==================== PUBLIC API FOR REACT ====================
 
   public setBreed(breedId: HamsterBreedId): void {
+    this.breedId = breedId;
     this.hamster?.applyBreedVisuals(breedId);
   }
 
@@ -970,6 +980,7 @@ export class HamsterRoomEngine {
     this.pullGrabbedUv = undefined;
     this.hasHoverFurHit = false;
     this.hamster.endPullSqueeze();
+    this.hamster.resetRelaxation();
     this.controls.enabled = true;
     this.hamsterPos.copy(this.hamsterSavedFloorPos);
     this.hamsterPos.y = 0;
@@ -1043,6 +1054,9 @@ export class HamsterRoomEngine {
       }
     }
 
+    const hadExistingItems = this.placedMap.size > 0;
+    let meerkatFocus: THREE.Vector3 | null = null;
+
     for (const item of items) {
       const cat = CATALOG_BY_ID[item.itemId];
       if (!cat) continue;
@@ -1053,6 +1067,7 @@ export class HamsterRoomEngine {
       if (existing && existing.data.variantId === item.variantId) {
         const prevGridX = existing.data.gridX;
         const prevGridZ = existing.data.gridZ;
+        const prevRot = existing.data.rotation;
         existing.data = item;
         if (cat.interactiveRole !== 'ball') {
           existing.build.group.position.set(center.x, 0, center.z);
@@ -1074,6 +1089,9 @@ export class HamsterRoomEngine {
             center.z,
             item.rotation
           );
+        }
+        if (hadExistingItems && (prevGridX !== item.gridX || prevGridZ !== item.gridZ || prevRot !== item.rotation)) {
+          meerkatFocus = new THREE.Vector3(center.x, 0, center.z);
         }
       } else {
         if (existing) {
@@ -1145,9 +1163,15 @@ export class HamsterRoomEngine {
           ballVel: new THREE.Vector3(),
           lampGlow: item.lampOn ? lampIntensityFromStep(item.lampIntensityStep) : 0,
         });
+        if (hadExistingItems) {
+          meerkatFocus = new THREE.Vector3(center.x, 0, center.z);
+        }
       }
     }
     this.propAabbs = Array.from(this.placedMap.values()).map((entry) => entry.aabb);
+    if (meerkatFocus) {
+      this.triggerMeerkatAlert(meerkatFocus, 1.8);
+    }
     this.rebuildHouseStashVisuals();
     this.rebuildBedDirtVisuals();
   }
@@ -1382,10 +1406,15 @@ export class HamsterRoomEngine {
     if (this.aiState === 'wheel_game' || this.aiState === 'hug') return false;
     if (this.aiState === 'sleeping' || this.aiState === 'to_bed') {
       this.sleepPetCount = 0;
-      this.aiState = 'idle';
-      this.aiTimer = 1.6;
-      this.hamster.applyPetImpulse(0, 0, 0.5);
-      cozyAudio.playHappyChirp(1);
+      const wasSleeping = this.aiState === 'sleeping';
+      this.aiState = wasSleeping ? 'stretching' : 'idle';
+      this.aiTimer = wasSleeping ? 1.75 : 1.6;
+      if (wasSleeping) {
+        cozyAudio.playYawnSigh();
+      } else {
+        this.hamster.applyPetImpulse(0, 0, 0.5);
+        cozyAudio.playHappyChirp(1);
+      }
       this.callbacks.onSleepChanged(false);
       return false;
     }
@@ -1968,6 +1997,10 @@ export class HamsterRoomEngine {
 
     const intensity = this.interactionMode === 'hug' ? 0.95 : 0.78;
     this.hamster.applyFurTouch(hit.point, _hugDragVel, hit.object, intensity, hit.uv);
+    if (this.aiState === 'hug' && movedDistSq > 0.00004) {
+      const profile = getBreedBehaviorProfile(this.breedId);
+      this.hamster.addRelaxation(0.032 * profile.pancakeRate);
+    }
 
     // Petting / hovering while sleeping must not increase happiness
     if (this.aiState === 'sleeping') {
@@ -2403,6 +2436,7 @@ export class HamsterRoomEngine {
         obj.data = { ...obj.data, lampOn: nextOn, lampIntensityStep: step };
         this.callbacks.onLampUpdated?.(instId, nextOn, step, false);
         this.callbacks.onClickedLamp?.();
+        this.triggerMeerkatAlert(obj.build.group.position, 1.75);
       }
     }
   };
@@ -2967,15 +3001,44 @@ export class HamsterRoomEngine {
   }
 
   /**
-   * Decides the hamster's next autonomous activity based on its live needs and cozy room toys!
+   * Briefly freezes the hamster upright in an alert, curious "meerkat" posture facing a stimulus.
+   */
+  private triggerMeerkatAlert(lookAt?: THREE.Vector3, duration = 1.65): void {
+    if (
+      this.aiState !== 'idle' &&
+      this.aiState !== 'wander' &&
+      this.aiState !== 'grooming' &&
+      this.aiState !== 'pancake_lounge'
+    ) {
+      return;
+    }
+    if (lookAt) {
+      const dx = lookAt.x - this.hamsterPos.x;
+      const dz = lookAt.z - this.hamsterPos.z;
+      if (dx * dx + dz * dz > 0.01) {
+        this.hamsterYaw = Math.atan2(dx, dz);
+      }
+    }
+    this.hamster.resetRelaxation();
+    this.aiState = 'meerkat';
+    this.aiTimer = duration;
+    cozyAudio.playCuriousSqueak();
+  }
+
+  /**
+   * Decides the hamster's next autonomous activity based on its live needs, breed quirks,
+   * circadian time-of-day rhythm, and cozy room toys!
    */
   private chooseNextAutonomousActivity(): void {
     const s = this.latestStats;
     const auto = this.autoCareEnabled;
+    const breedProfile = getBreedBehaviorProfile(this.breedId);
+    const circadian = getCircadianActivityProfile(this.timeMode, this.cyclePhase);
 
-    // 1. Sleepiness check -> curl up in hideout bed naturally!
+    // 1. Sleepiness check -> curl up in hideout bed naturally (weighted by breed & morning rhythm)
     const bed = this.findPlacedByRole('bed');
-    if (bed && (s.sleepiness > (auto ? 46 : 68) || Math.random() < 0.08)) {
+    const voluntaryNapChance = 0.075 * breedProfile.napBias * circadian.napChanceScale;
+    if (bed && (s.sleepiness > (auto ? 46 : 68) || Math.random() < voluntaryNapChance)) {
       const p = bed.build.group.position;
       this.aiTarget.set(p.x, 0, p.z + 0.08);
       this.aiState = 'to_bed';
@@ -3011,13 +3074,15 @@ export class HamsterRoomEngine {
       return;
     }
 
-    // 4. Autonomous playful activities!
+    // 4. Autonomous playful & expressive activities!
     const roll = Math.random();
     const wheel = this.findPlacedByRole('wheel');
     const ball = this.findPlacedByRole('ball');
+    const activePlayBoost = breedProfile.zoomieFactor * circadian.activePlayScale;
 
-    // Hop onto the exercise wheel for a voluntary joyful jog!
-    if (wheel && s.sleepiness < 65 && roll < (auto ? 0.38 : 0.26)) {
+    // Hop onto the exercise wheel for a voluntary joyful jog (peaks at dusk/night & for Roborovskis)
+    const wheelChance = Math.min(0.48, (auto ? 0.34 : 0.24) * activePlayBoost);
+    if (wheel && s.sleepiness < 68 && roll < wheelChance) {
       const wp = wheel.build.group.position;
       this.aiTarget.set(
         THREE.MathUtils.clamp(wp.x, -2.4, 2.4),
@@ -3029,11 +3094,36 @@ export class HamsterRoomEngine {
     }
 
     // Playfully chase & nudge the rolling jingle ball
-    if (ball && roll < 0.5) {
+    const ballThreshold = wheelChance + Math.min(0.24, 0.16 * activePlayBoost);
+    if (ball && roll < ballThreshold) {
       this.aiTarget.set(ball.ballPos.x, 0, ball.ballPos.z);
       this.aiState = 'to_ball';
       this.aiTimer = 3.5;
       return;
+    }
+
+    // Dramatic face-wash grooming session (finishes with a full-body fur shake!)
+    const groomThreshold = ballThreshold + 0.12;
+    if (roll < groomThreshold) {
+      this.aiState = 'grooming';
+      this.aiTimer = 2.6 + Math.random() * 0.9;
+      this.groomSoundTimer = 0.2;
+      return;
+    }
+
+    // Relaxed "pancake splat" floor lounge when content & well-fed (more common in morning / Syrians)
+    const pancakeChance = 0.1 * breedProfile.pancakeRate * circadian.loungeScale;
+    if (s.happiness > 60 && s.hunger > 45 && roll < groomThreshold + pancakeChance) {
+      this.aiState = 'pancake_lounge';
+      this.aiTimer = 4.2 + Math.random() * 2.4;
+      cozyAudio.playSoftPurr();
+      return;
+    }
+
+    // Spontaneous joyful "popcorn" zoomie hop during dusk/night!
+    if (circadian.activePlayScale > 1.1 && s.happiness > 65 && Math.random() < 0.22 * breedProfile.zoomieFactor) {
+      this.hamster.triggerHappyHop(0.95);
+      cozyAudio.playHappyChirp(2);
     }
 
     // Otherwise explore the cozy room
@@ -3302,7 +3392,7 @@ export class HamsterRoomEngine {
         this.disposeObject3D(this.activeTreatTarget.mesh);
         this.activeTreats = this.activeTreats.filter((t) => t.id !== this.activeTreatTarget!.id);
         this.activeTreatTarget = null;
-        this.hamster.triggerCheekPuff(0.95);
+        this.hamster.triggerCheekPuff(0.98, (Math.random() - 0.5) * 0.9);
         cozyAudio.playWoodTap(1.3);
         const bed = this.findPlacedByRole('bed');
         if (bed) {
@@ -3471,12 +3561,12 @@ export class HamsterRoomEngine {
         this.sleepZTimer = 1.35;
         this.spawnParticles(this.hamsterPos.x, 0.45, this.hamsterPos.z, 'zzz', 1);
       }
-      // Wake up autonomously once well-rested!
+      // Wake up autonomously once well-rested with a cozy stretch & yawn!
       if (this.latestStats.sleepiness < 14 && this.aiTimer <= 0) {
         this.sleepPetCount = 0;
-        this.aiState = 'idle';
-        this.aiTimer = 2.0;
-        this.hamster.applyPetImpulse(0, 0, 0.5);
+        this.aiState = 'stretching';
+        this.aiTimer = 1.75;
+        cozyAudio.playYawnSigh();
         this.callbacks.onSleepChanged(false);
       }
     } else if (this.aiState === 'to_wheel') {
@@ -3658,9 +3748,47 @@ export class HamsterRoomEngine {
         this.hamsterPose = 'walk';
         moveSpeed = 1.45;
       }
+    } else if (this.aiState === 'grooming') {
+      this.hamsterPose = 'groom';
+      this.aiTimer -= dt;
+      this.groomSoundTimer -= dt;
+      if (this.groomSoundTimer <= 0) {
+        this.groomSoundTimer = 0.65;
+        cozyAudio.playGroomRustle();
+      }
+      if (this.aiTimer <= 0) {
+        this.hamster.triggerFullFurRuffle();
+        this.spawnParticles(this.hamsterPos.x, 0.36, this.hamsterPos.z, 'sparkle', 2);
+        this.aiState = 'idle';
+        this.aiTimer = 1.6 + Math.random() * 1.4;
+      }
+    } else if (this.aiState === 'stretching') {
+      this.hamsterPose = 'stretch_yawn';
+      this.aiTimer -= dt;
+      if (this.aiTimer <= 0) {
+        this.hamster.applyPetImpulse(0, 0, 0.4);
+        this.aiState = 'idle';
+        this.aiTimer = 1.4;
+      }
+    } else if (this.aiState === 'meerkat') {
+      this.hamsterPose = 'meerkat';
+      this.aiTimer -= dt;
+      if (this.aiTimer <= 0) {
+        this.aiState = 'idle';
+        this.aiTimer = 1.2 + Math.random() * 1.0;
+      }
+    } else if (this.aiState === 'pancake_lounge') {
+      this.hamsterPose = 'pancake';
+      this.aiTimer -= dt;
+      if (this.aiTimer <= 0) {
+        this.hamster.resetRelaxation();
+        this.aiState = 'idle';
+        this.aiTimer = 1.8;
+      }
     } else if (this.aiState === 'wander') {
-      const reached = this.steerTowardTarget(dt, 1.15);
-      moveSpeed = 1.0;
+      const breedSpeed = getBreedBehaviorProfile(this.breedId).speedMultiplier;
+      const reached = this.steerTowardTarget(dt, 1.15 * breedSpeed);
+      moveSpeed = 1.0 * breedSpeed;
       this.hamsterPose = 'walk';
       this.aiTimer -= dt;
       if (reached || this.aiTimer <= 0) {

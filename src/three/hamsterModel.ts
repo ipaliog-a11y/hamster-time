@@ -22,7 +22,11 @@ export type HamsterPose =
   | 'drink'
   | 'sleep'
   | 'wheel_run'
-  | 'hug';
+  | 'hug'
+  | 'groom'
+  | 'stretch_yawn'
+  | 'meerkat'
+  | 'pancake';
 
 export type FurRegion = 'torso' | 'belly' | 'head';
 
@@ -282,8 +286,12 @@ export class ProceduralHamster {
   private hopVel = 0;
 
   // Expressive state & playful micro-behaviors
-  private cheekPuff = 0;
-  private cheekTarget = 0;
+  private cheekPuffLeft = 0;
+  private cheekPuffRight = 0;
+  private cheekTargetLeft = 0;
+  private cheekTargetRight = 0;
+  private pancakeAmount = 0;
+  private pancakeTarget = 0;
   private happyEyeTimer = 0;
   private petGlowTimer = 0;
   private blinkTimer = 2.6;
@@ -1281,8 +1289,28 @@ export class ProceduralHamster {
     this.groomTimer = 0;
   }
 
-  public triggerCheekPuff(amount: number): void {
-    this.cheekTarget = THREE.MathUtils.clamp(amount, 0, 1);
+  public triggerCheekPuff(amount: number, asymmetry = 0): void {
+    const base = THREE.MathUtils.clamp(amount, 0, 1);
+    const asym = THREE.MathUtils.clamp(asymmetry, -1, 1);
+    const leftScale = 1 - Math.max(0, asym) * 0.55;
+    const rightScale = 1 - Math.max(0, -asym) * 0.55;
+    this.cheekTargetLeft = THREE.MathUtils.clamp(base * leftScale, 0, 1.15);
+    this.cheekTargetRight = THREE.MathUtils.clamp(base * rightScale, 0, 1.15);
+  }
+
+  /**
+   * Gradually melts the hamster into a cozy "pancake" squish when gently petted or relaxed.
+   */
+  public addRelaxation(amount: number): void {
+    this.pancakeTarget = THREE.MathUtils.clamp(this.pancakeTarget + amount, 0, 1);
+  }
+
+  public resetRelaxation(): void {
+    this.pancakeTarget = 0;
+  }
+
+  public getPancakeAmount(): number {
+    return this.pancakeAmount;
   }
 
   private solveSpringPool(pool: FurTouchSpring[], safeDt: number): void {
@@ -1461,10 +1489,28 @@ export class ProceduralHamster {
     this.rumpJiggleVelY += (-kJiggle * this.rumpJiggleY - dJiggle * this.rumpJiggleVelY) * safeDt;
     this.rumpJiggleY += this.rumpJiggleVelY * safeDt;
 
-    this.cheekPuff = THREE.MathUtils.damp(this.cheekPuff, this.cheekTarget, 5, safeDt);
-    const cheekScale = 1 + this.cheekPuff * 0.42;
-    this.leftCheekGroup.scale.set(cheekScale, 0.9 * cheekScale, 1.05 * cheekScale);
-    this.rightCheekGroup.scale.set(cheekScale, 0.9 * cheekScale, 1.05 * cheekScale);
+    this.cheekPuffLeft = THREE.MathUtils.damp(this.cheekPuffLeft, this.cheekTargetLeft, 5, safeDt);
+    this.cheekPuffRight = THREE.MathUtils.damp(this.cheekPuffRight, this.cheekTargetRight, 5, safeDt);
+    const leftCheekScale = 1 + this.cheekPuffLeft * 0.44;
+    const rightCheekScale = 1 + this.cheekPuffRight * 0.44;
+    this.leftCheekGroup.scale.set(leftCheekScale, 0.9 * leftCheekScale, 1.05 * leftCheekScale);
+    this.rightCheekGroup.scale.set(rightCheekScale, 0.9 * rightCheekScale, 1.05 * rightCheekScale);
+
+    // Pancake / "liquid hamster" relaxation squish (floor lounge or sustained Hug petting)
+    if (pose === 'pancake') {
+      this.pancakeTarget = 1.0;
+    } else if (pose === 'hug') {
+      this.pancakeTarget *= Math.exp(-0.14 * safeDt);
+    } else {
+      this.pancakeTarget = 0;
+    }
+    const pancakeCap = pose === 'hug' ? 0.72 : 1.0;
+    this.pancakeAmount = THREE.MathUtils.damp(
+      this.pancakeAmount,
+      Math.min(this.pancakeTarget, pancakeCap),
+      pose === 'pancake' || pose === 'hug' ? 2.4 : 7.5,
+      safeDt
+    );
 
     // Occasional playful face-grooming micro-behavior during calm idle
     if (pose === 'idle' && this.petGlowTimer <= 0 && this.hopY <= 0.001) {
@@ -1482,8 +1528,22 @@ export class ProceduralHamster {
     }
 
     // Breathing rhythm
-    const breathRate = pose === 'sleep' ? 2.1 : pose === 'wheel_run' ? 11.0 : pose === 'hug' ? 3.3 : 4.2;
-    const breathAmp = pose === 'sleep' ? 0.045 : pose === 'hug' ? 0.032 : 0.022;
+    const breathRate =
+      pose === 'sleep' || pose === 'pancake'
+        ? 2.1
+        : pose === 'wheel_run'
+          ? 11.0
+          : pose === 'hug'
+            ? 3.1
+            : pose === 'meerkat'
+              ? 6.4
+              : 4.2;
+    const breathAmp =
+      pose === 'sleep' || pose === 'pancake'
+        ? 0.042
+        : pose === 'hug'
+          ? 0.032
+          : 0.022;
     const breath = Math.sin(this.phase * breathRate) * breathAmp;
 
     const sq = THREE.MathUtils.clamp(this.squishPos, -0.32, 0.25);
@@ -1503,27 +1563,27 @@ export class ProceduralHamster {
 
     if (pose === 'hug') {
       targetBodyY = Math.sin(this.phase * 2.1) * 0.025;
-      targetBodyPitch = -0.22;
+      targetBodyPitch = -0.22 * (1 - this.pancakeAmount * 0.55);
       targetHeadPitch = 0.14 + Math.sin(this.phase * 1.9) * 0.05;
       targetHeadYaw = Math.sin(this.phase * 1.1) * 0.14;
       const pawL = 10;
       this.paws[0].position.set(
-        THREE.MathUtils.damp(this.paws[0].position.x, -0.095, pawL, safeDt),
-        THREE.MathUtils.damp(this.paws[0].position.y, 0.13 + Math.sin(this.phase * 3.5) * 0.008, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.x, -0.095 - this.pancakeAmount * 0.03, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.y, 0.13 - this.pancakeAmount * 0.06 + Math.sin(this.phase * 3.5) * 0.008, pawL, safeDt),
         THREE.MathUtils.damp(this.paws[0].position.z, 0.23, pawL, safeDt)
       );
       this.paws[1].position.set(
-        THREE.MathUtils.damp(this.paws[1].position.x, 0.095, pawL, safeDt),
-        THREE.MathUtils.damp(this.paws[1].position.y, 0.13 - Math.sin(this.phase * 3.5) * 0.008, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.x, 0.095 + this.pancakeAmount * 0.03, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.y, 0.13 - this.pancakeAmount * 0.06 - Math.sin(this.phase * 3.5) * 0.008, pawL, safeDt),
         THREE.MathUtils.damp(this.paws[1].position.z, 0.23, pawL, safeDt)
       );
       this.paws[2].position.set(
-        THREE.MathUtils.damp(this.paws[2].position.x, -0.12, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[2].position.x, -0.12 - this.pancakeAmount * 0.03, pawL, safeDt),
         THREE.MathUtils.damp(this.paws[2].position.y, 0.04, pawL, safeDt),
         THREE.MathUtils.damp(this.paws[2].position.z, -0.12, pawL, safeDt)
       );
       this.paws[3].position.set(
-        THREE.MathUtils.damp(this.paws[3].position.x, 0.12, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[3].position.x, 0.12 + this.pancakeAmount * 0.03, pawL, safeDt),
         THREE.MathUtils.damp(this.paws[3].position.y, 0.04, pawL, safeDt),
         THREE.MathUtils.damp(this.paws[3].position.z, -0.12, pawL, safeDt)
       );
@@ -1604,17 +1664,114 @@ export class ProceduralHamster {
       this.paws[1].position.set(0.11, 0.04, 0.12);
       this.paws[2].position.set(-0.13, 0.04, -0.13);
       this.paws[3].position.set(0.13, 0.04, -0.13);
-    } else if (this.groomTimer > 0) {
-      // Playful face-washing idle: sit slightly upright and rub cheeks with both tiny paws
-      const g = this.phase * 16;
-      targetBodyPitch = -0.26;
-      targetBodyY = 0.03;
-      targetHeadPitch = 0.22 + Math.sin(g * 0.5) * 0.05;
-      targetHeadYaw = Math.sin(g * 0.5) * 0.08;
-      this.paws[0].position.set(-0.095 + Math.sin(g) * 0.014, 0.21 + Math.cos(g) * 0.022, 0.26);
-      this.paws[1].position.set(0.095 - Math.sin(g) * 0.014, 0.21 - Math.cos(g) * 0.022, 0.26);
+    } else if (pose === 'pancake') {
+      // "Liquid hamster" relaxed splat: flat, wide, paws splayed, blissed-out
+      targetBodyY = -0.048 * this.pancakeAmount;
+      targetBodyPitch = 0.04;
+      targetHeadPitch = 0.12;
+      targetHeadYaw = Math.sin(this.phase * 0.7) * 0.06;
+      targetHeadZ = 0.245;
+      const pawL = 6;
+      this.paws[0].position.set(
+        THREE.MathUtils.damp(this.paws[0].position.x, -0.155, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.y, 0.032, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.z, 0.22, pawL, safeDt)
+      );
+      this.paws[1].position.set(
+        THREE.MathUtils.damp(this.paws[1].position.x, 0.155, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.y, 0.032, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.z, 0.22, pawL, safeDt)
+      );
+      this.paws[2].position.set(
+        THREE.MathUtils.damp(this.paws[2].position.x, -0.175, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[2].position.y, 0.032, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[2].position.z, -0.19, pawL, safeDt)
+      );
+      this.paws[3].position.set(
+        THREE.MathUtils.damp(this.paws[3].position.x, 0.175, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[3].position.y, 0.032, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[3].position.z, -0.19, pawL, safeDt)
+      );
+      this.paws.forEach((p) => {
+        p.rotation.x = THREE.MathUtils.damp(p.rotation.x, Math.PI / 2, pawL, safeDt);
+      });
+    } else if (pose === 'meerkat') {
+      // Alert upright statue freeze: standing on hind legs, paws tucked, ears perked
+      targetBodyPitch = -0.56;
+      targetBodyY = 0.095;
+      targetHeadPitch = 0.38;
+      targetHeadYaw = Math.sin(this.phase * 1.4) * 0.16;
+      targetHeadZ = 0.21;
+      const pawL = 12;
+      this.paws[0].position.set(
+        THREE.MathUtils.damp(this.paws[0].position.x, -0.085, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.y, 0.185, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.z, 0.24, pawL, safeDt)
+      );
+      this.paws[1].position.set(
+        THREE.MathUtils.damp(this.paws[1].position.x, 0.085, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.y, 0.185, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.z, 0.24, pawL, safeDt)
+      );
+      this.paws[2].position.set(
+        THREE.MathUtils.damp(this.paws[2].position.x, -0.135, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[2].position.y, 0.045, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[2].position.z, -0.13, pawL, safeDt)
+      );
+      this.paws[3].position.set(
+        THREE.MathUtils.damp(this.paws[3].position.x, 0.135, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[3].position.y, 0.045, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[3].position.z, -0.13, pawL, safeDt)
+      );
+      this.paws.forEach((p) => {
+        p.rotation.x = THREE.MathUtils.damp(p.rotation.x, Math.PI / 2, pawL, safeDt);
+      });
+    } else if (pose === 'stretch_yawn') {
+      // Wake-up big stretch & cozy yawn: elongated spine, front paws extended forward
+      targetBodyPitch = 0.16;
+      targetBodyY = -0.015;
+      targetSpineStretchZ = 1.16;
+      targetHeadPitch = -0.24 + Math.sin(this.phase * 4.5) * 0.04;
+      targetHeadYaw = 0;
+      targetHeadZ = 0.265;
+      const pawL = 9;
+      this.paws[0].position.set(
+        THREE.MathUtils.damp(this.paws[0].position.x, -0.11, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.y, 0.045, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[0].position.z, 0.285, pawL, safeDt)
+      );
+      this.paws[1].position.set(
+        THREE.MathUtils.damp(this.paws[1].position.x, 0.11, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.y, 0.045, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[1].position.z, 0.285, pawL, safeDt)
+      );
+      this.paws[2].position.set(
+        THREE.MathUtils.damp(this.paws[2].position.x, -0.145, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[2].position.y, 0.05, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[2].position.z, -0.19, pawL, safeDt)
+      );
+      this.paws[3].position.set(
+        THREE.MathUtils.damp(this.paws[3].position.x, 0.145, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[3].position.y, 0.05, pawL, safeDt),
+        THREE.MathUtils.damp(this.paws[3].position.z, -0.19, pawL, safeDt)
+      );
+      this.paws.forEach((p) => {
+        p.rotation.x = THREE.MathUtils.damp(p.rotation.x, Math.PI / 2, pawL, safeDt);
+      });
+    } else if (pose === 'groom' || this.groomTimer > 0) {
+      // Dramatic face-wash grooming: sit upright on haunches and sweep both tiny paws over cheeks & ears
+      const g = this.phase * 17;
+      targetBodyPitch = -0.32;
+      targetBodyY = 0.036;
+      targetHeadPitch = 0.24 + Math.sin(g * 0.5) * 0.07;
+      targetHeadYaw = Math.sin(g * 0.45) * 0.12;
+      this.paws[0].position.set(-0.09 + Math.sin(g) * 0.022, 0.225 + Math.cos(g) * 0.032, 0.265);
+      this.paws[1].position.set(0.09 - Math.sin(g) * 0.022, 0.225 - Math.cos(g) * 0.032, 0.265);
       this.paws[2].position.set(-0.145, 0.05, -0.15);
       this.paws[3].position.set(0.145, 0.05, -0.15);
+      this.paws.forEach((p) => {
+        p.rotation.x = THREE.MathUtils.damp(p.rotation.x, Math.PI / 2, 12, safeDt);
+      });
     } else {
       const pawLambda = 10;
       this.paws[0].position.set(
@@ -1646,12 +1803,15 @@ export class ProceduralHamster {
       }
     }
 
-    // Apply body squash/stretch + scurry extension + happy hop elevation
+    // Apply body squash/stretch + pancake melt + scurry extension + happy hop elevation
     const hopStretch = 1 + THREE.MathUtils.clamp(this.hopVel * 0.06, -0.08, 0.14);
+    const pancakeX = 1 + this.pancakeAmount * 0.28;
+    const pancakeY = 1 - this.pancakeAmount * 0.34;
+    const pancakeZ = 1 + this.pancakeAmount * 0.14;
     this.bodyPivot.scale.set(
-      scaleXZ * (pose === 'sleep' ? 1.08 : 1.0) / Math.sqrt(hopStretch),
-      scaleY * (pose === 'sleep' ? 0.86 : 1.0) * hopStretch,
-      scaleXZ * (pose === 'sleep' ? 0.92 : targetSpineStretchZ)
+      (scaleXZ * (pose === 'sleep' ? 1.08 : 1.0) * pancakeX) / Math.sqrt(hopStretch),
+      scaleY * (pose === 'sleep' ? 0.86 : 1.0) * pancakeY * hopStretch,
+      scaleXZ * (pose === 'sleep' ? 0.92 : targetSpineStretchZ) * pancakeZ
     );
     this.baseBodyY = THREE.MathUtils.damp(this.baseBodyY, targetBodyY, 12, safeDt);
     this.bodyPivot.position.y = this.baseBodyY + this.hopY;
@@ -1678,13 +1838,16 @@ export class ProceduralHamster {
     this.headGroup.rotation.y = THREE.MathUtils.damp(this.headGroup.rotation.y, targetHeadYaw, 9, safeDt);
     this.headGroup.position.z = THREE.MathUtils.damp(this.headGroup.position.z, targetHeadZ, 8, safeDt);
 
-    const sniffRate = pose === 'walk' ? 22 : 16;
-    const sniffAmp = pose === 'sleep' ? 0 : pose === 'walk' ? 0.01 : 0.008;
+    const sniffRate = pose === 'meerkat' ? 28 : pose === 'walk' ? 22 : 16;
+    const sniffAmp = pose === 'sleep' || pose === 'pancake' ? 0 : pose === 'meerkat' ? 0.014 : pose === 'walk' ? 0.01 : 0.008;
     this.nose.position.y = -0.005 + Math.sin(this.phase * sniffRate) * sniffAmp;
-    this.whiskerGroup.rotation.z = Math.sin(this.phase * (pose === 'walk' ? 20 : 14)) * (pose === 'sleep' ? 0.01 : 0.055);
+    this.whiskerGroup.rotation.z =
+      Math.sin(this.phase * (pose === 'meerkat' ? 26 : pose === 'walk' ? 20 : 14)) *
+      (pose === 'sleep' || pose === 'pancake' ? 0.01 : pose === 'meerkat' ? 0.085 : 0.055);
 
-    const earFold = THREE.MathUtils.clamp(this.earFlopPos * 0.24, -0.35, 0.55);
-    const earTwitch = pose === 'sleep' ? 0 : Math.sin(this.phase * 5.3) * 0.055;
+    const earPerk = pose === 'meerkat' ? -0.22 : pose === 'stretch_yawn' ? 0.24 : pose === 'pancake' ? 0.18 : 0;
+    const earFold = THREE.MathUtils.clamp(this.earFlopPos * 0.24 + earPerk, -0.38, 0.55);
+    const earTwitch = pose === 'sleep' || pose === 'pancake' ? 0 : Math.sin(this.phase * 5.3) * 0.055;
     this.leftEar.rotation.z = 0.34 + earFold + earTwitch;
     this.rightEar.rotation.z = -0.34 - earFold - earTwitch;
     this.leftEar.rotation.x = -0.18 - earFold * 0.4;
@@ -1703,7 +1866,13 @@ export class ProceduralHamster {
     }
     if (this.blinkDur > 0) this.blinkDur = Math.max(0, this.blinkDur - safeDt);
 
-    const showHappyArcs = pose === 'sleep' || this.happyEyeTimer > 0;
+    const showHappyArcs =
+      pose === 'sleep' ||
+      pose === 'pancake' ||
+      pose === 'stretch_yawn' ||
+      pose === 'groom' ||
+      this.pancakeAmount > 0.48 ||
+      this.happyEyeTimer > 0;
     this.leftEyeHappy.visible = showHappyArcs;
     this.rightEyeHappy.visible = showHappyArcs;
     this.leftEyeOpen.visible = !showHappyArcs;
