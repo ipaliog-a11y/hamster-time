@@ -15,6 +15,7 @@ export interface FurnitureBuildResult {
   lampKind?: 'floor' | 'lantern';
   rollingBall?: THREE.Object3D;
   waterFillMesh?: THREE.Mesh;
+  foodFillGroup?: THREE.Group;
 }
 
 function addContactShadow(
@@ -991,22 +992,28 @@ export function buildFurnitureModel(
       rim.position.y = 0.165;
       group.add(rim);
 
+      // Fillable grain & seed group pivoted at the bowl interior bottom (y = 0.055)
+      const foodFillGroup = new THREE.Group();
+      foodFillGroup.position.y = 0.055;
+      group.add(foodFillGroup);
+
       // Mound of wholesome golden grain & seeds
       const grainMat = new THREE.MeshStandardMaterial({ color: '#D7AE6E', roughness: 0.88 });
       const mound = new THREE.Mesh(new THREE.SphereGeometry(0.19, 14, 10), grainMat);
       mound.scale.set(1, 0.38, 1);
-      mound.position.y = 0.11;
-      group.add(mound);
+      mound.position.y = 0.055;
+      foodFillGroup.add(mound);
 
       // Decorative seed accents on top
       const seedMat = new THREE.MeshStandardMaterial({ color: '#4A433C', roughness: 0.65 });
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         const s = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.03, 4, 6), seedMat);
-        s.position.set(Math.cos(a) * 0.08, 0.165, Math.sin(a) * 0.08);
+        s.position.set(Math.cos(a) * 0.08, 0.11, Math.sin(a) * 0.08);
         s.rotation.set(0.8, a, 0.4);
-        group.add(s);
+        foodFillGroup.add(s);
       }
+      result.foodFillGroup = foodFillGroup;
       break;
     }
 

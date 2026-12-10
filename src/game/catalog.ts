@@ -846,3 +846,69 @@ export function lampIntensityFromStep(step: 0 | 1 | 2 | undefined): number {
   if (step === 1) return 0.72;
   return 1.0;
 }
+
+export const BED_DIRTY_HAPPINESS_THRESHOLD = 70;
+
+export interface PetInteractionOutcome {
+  nextStats: {
+    happiness: number;
+    hunger: number;
+    thirst: number;
+    sleepiness: number;
+  };
+  coinsEarned: number;
+  nextPetCoinCounter: number;
+  wasOverPetted: boolean;
+}
+
+/**
+ * Applies a single pet interaction:
+ * - Below 100% happiness: increases happiness (+4.5) and awards +3 coins every 3rd pet (unless autoCare).
+ * - At 100% happiness (over-petting): stops awarding coins (prevents farming exploit) and adds +1% sleepiness per pet.
+ */
+export function applyPetInteraction(
+  stats: { happiness: number; hunger: number; thirst: number; sleepiness: number },
+  petCoinCounter: number,
+  autoCare: boolean
+): PetInteractionOutcome {
+  if (stats.happiness >= 100) {
+    return {
+      nextStats: {
+        ...stats,
+        happiness: 100,
+        sleepiness: Math.min(100, stats.sleepiness + 1),
+      },
+      coinsEarned: 0,
+      nextPetCoinCounter: petCoinCounter,
+      wasOverPetted: true,
+    };
+  }
+
+  const nextPetCoinCounter = petCoinCounter + 1;
+  const coinsEarned = !autoCare && nextPetCoinCounter % 3 === 0 ? 3 : 0;
+  return {
+    nextStats: {
+      ...stats,
+      happiness: Math.min(100, stats.happiness + 4.5),
+    },
+    coinsEarned,
+    nextPetCoinCounter,
+    wasOverPetted: false,
+  };
+}
+
+/**
+ * Computes per-tick (500ms) happiness delta when sleeping or awake,
+ * penalizing happiness when sleeping in a bed with dirtiness > 70%.
+ */
+export function calculateTickHappinessDelta(
+  sleeping: boolean,
+  needsLow: boolean,
+  bedDirtiness: number
+): number {
+  if (sleeping && bedDirtiness > BED_DIRTY_HAPPINESS_THRESHOLD) {
+    return -0.45;
+  }
+  if (needsLow) return -0.22;
+  return sleeping ? 0.08 : -0.05;
+}

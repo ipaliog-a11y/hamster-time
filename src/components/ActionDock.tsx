@@ -6,13 +6,11 @@ import {
   ChevronUp,
   Cookie,
   Grid2x2,
-  Hand,
   HeartHandshake,
   ShoppingBag,
   Sparkles,
   Volume2,
   VolumeX,
-  Zap,
 } from 'lucide-react';
 import { CameraMode, InteractionMode } from '../game/types';
 
@@ -25,10 +23,8 @@ interface ActionDockProps {
   totalTreats: number;
   cameraMode: CameraMode;
   muted: boolean;
-  onPet: () => void;
   onEnterHug: () => void;
   onQuickTreat: () => void;
-  onStartWheelGame: () => void;
   onStartForageGame: () => void;
   onToggleAutoCare: () => void;
   onToggleDecorate: () => void;
@@ -47,10 +43,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   totalTreats,
   cameraMode,
   muted,
-  onPet,
   onEnterHug,
   onQuickTreat,
-  onStartWheelGame,
   onStartForageGame,
   onToggleAutoCare,
   onToggleDecorate,
@@ -88,17 +82,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
       {/* Unified Horizontal Control Dock */}
       <div className="max-w-[min(1060px,96vw)] overflow-x-auto cozy-scroll rounded-2xl bg-[rgba(250,247,242,0.95)] border border-[#DFD5C8] shadow-[0_14px_36px_rgba(44,34,30,0.16)] px-2.5 py-2 flex items-center gap-1.5 text-[#2C221E]">
-        {/* Care & Hug Actions (Water & Nap are triggered directly on the 3D tank & bed/house!) */}
-        <button
-          type="button"
-          onClick={onPet}
-          title="Pet hamster (or stroke directly in the room)"
-          className="px-2.5 py-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Hand className="w-4 h-4 text-[#C4514B]" aria-hidden="true" />
-          <span>Pet</span>
-        </button>
-
+        {/* Care & Hug Actions (Petting, Wheel, Water, Food Bowl & Bed are triggered directly in the 3D room!) */}
         <button
           type="button"
           onClick={onEnterHug}
@@ -118,16 +102,6 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           <Cookie className="w-4 h-4" aria-hidden="true" />
           <span>Treat</span>
           <span className="font-mono-num text-[11px] opacity-90">({totalTreats})</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onStartWheelGame}
-          title="Play Exercise Wheel Sprint mini-game"
-          className="px-2.5 py-2 rounded-xl bg-[#4A7C59] hover:bg-[#3C6849] text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Zap className="w-4 h-4" aria-hidden="true" />
-          <span>Wheel</span>
         </button>
 
         <button
