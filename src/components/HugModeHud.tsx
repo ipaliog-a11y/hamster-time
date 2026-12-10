@@ -28,7 +28,7 @@ export const HugModeHud: React.FC<HugModeHudProps> = ({
           )}
         </div>
         <div className="text-[11px] text-[#786353] mt-0.5">
-          Stroke the fur to brush &amp; ruffle · Drag outside to rotate 360°
+          Hover to ruffle fur · Click &amp; drag pet to pull-squeeze · Drag outside to rotate 360°
         </div>
       </div>
 

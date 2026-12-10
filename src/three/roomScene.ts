@@ -123,6 +123,13 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _hugPrevHit = new THREE.Vector3();
 const _hugDragVel = new THREE.Vector3();
+const _pullDragPlane = new THREE.Plane();
+const _pullStartWorld = new THREE.Vector3();
+const _pullCurWorld = new THREE.Vector3();
+const _pullNormalWorld = new THREE.Vector3();
+const _pullDelta = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _normalMatrix = new THREE.Matrix3();
 const _quat = new THREE.Quaternion();
 const _axis = new THREE.Vector3();
 const _colA = new THREE.Color();
@@ -299,11 +306,15 @@ export class HamsterRoomEngine {
   private hoverGridZ = 2;
   private hoverValid = false;
 
-  // Pointer, Petting & Hug Fur-Touch Drag State
+  // Pointer, Hover Fur-Ruffle & Pull-Squeeze Drag State
   private isPointerDown = false;
   private isPettingDrag = false;
-  private isHugFurDrag = false;
-  private hasHugPrevHit = false;
+  private isPullSqueezeDrag = false;
+  private pullGrabbedMesh: THREE.Object3D | null = null;
+  private pullGrabbedUv: THREE.Vector2 | undefined = undefined;
+  private pullMovedEnough = false;
+  private hasHoverFurHit = false;
+  private lastHoverRuffleTime = 0;
   private pointerDownPos = new THREE.Vector2();
   private lastPetPos = new THREE.Vector2();
   private lastHoverCheck = 0;
@@ -886,8 +897,11 @@ export class HamsterRoomEngine {
     this.aiState = 'idle';
     this.aiTimer = 1.6;
     this.interactionMode = 'care';
-    this.isHugFurDrag = false;
-    this.hasHugPrevHit = false;
+    this.isPullSqueezeDrag = false;
+    this.pullGrabbedMesh = null;
+    this.pullGrabbedUv = undefined;
+    this.hasHoverFurHit = false;
+    this.hamster.endPullSqueeze();
     this.controls.enabled = true;
     this.hamsterPos.copy(this.hamsterSavedFloorPos);
     this.hamsterPos.y = 0;
@@ -1603,6 +1617,82 @@ export class HamsterRoomEngine {
     _mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   }
 
+  private getHitWorldNormal(hit: THREE.Intersection, out: THREE.Vector3): THREE.Vector3 {
+    if (hit.face) {
+      _normalMatrix.getNormalMatrix(hit.object.matrixWorld);
+      out.copy(hit.face.normal).applyMatrix3(_normalMatrix).normalize();
+      return out;
+    }
+    hit.object.getWorldPosition(_v1);
+    out.subVectors(hit.point, _v1);
+    if (out.lengthSq() > 1e-6) {
+      out.normalize();
+    } else {
+      out.set(0, 1, 0);
+    }
+    return out;
+  }
+
+  private beginPullSqueeze(hit: THREE.Intersection): void {
+    if (this.interactionMode === 'care') {
+      if (this.aiState === 'sleeping') {
+        this.callbacks.onSleepChanged(false);
+        this.aiState = 'idle';
+      }
+      this.aiTimer = Math.max(this.aiTimer, 2.2);
+      if (this.aiState === 'wander' || this.aiState === 'auto_wheel') {
+        if (this.aiState === 'auto_wheel') this.hamsterPos.y = 0;
+        this.aiState = 'idle';
+      }
+    }
+
+    this.isPullSqueezeDrag = true;
+    this.pullMovedEnough = false;
+    this.pullGrabbedMesh = hit.object;
+    this.pullGrabbedUv = hit.uv ? hit.uv.clone() : undefined;
+    this.controls.enabled = false;
+
+    _pullStartWorld.copy(hit.point);
+    this.getHitWorldNormal(hit, _pullNormalWorld);
+    this.camera.getWorldDirection(_camDir);
+    _pullDragPlane.setFromNormalAndCoplanarPoint(_camDir, _pullStartWorld);
+
+    this.hamster.startPullSqueeze(_pullStartWorld, _pullNormalWorld, hit.object);
+    this.renderer.domElement.style.cursor = 'grabbing';
+  }
+
+  private handleHoverFurRuffle(now: number, hit: THREE.Intersection): void {
+    const dtSec = Math.max(0.012, (now - this.lastHoverRuffleTime) / 1000);
+    this.lastHoverRuffleTime = now;
+
+    let movedDistSq = 0;
+    if (this.hasHoverFurHit) {
+      movedDistSq = _hugPrevHit.distanceToSquared(hit.point);
+      if (movedDistSq < 0.00001) {
+        return;
+      }
+      _hugDragVel.subVectors(hit.point, _hugPrevHit).divideScalar(dtSec).multiplyScalar(0.65);
+    } else {
+      _hugDragVel.set(0.25, 0.08, -0.25);
+      movedDistSq = 0.001;
+    }
+
+    _hugPrevHit.copy(hit.point);
+    this.hasHoverFurHit = true;
+
+    const intensity = this.interactionMode === 'hug' ? 0.95 : 0.78;
+    this.hamster.applyFurTouch(hit.point, _hugDragVel, hit.object, intensity, hit.uv);
+
+    if (movedDistSq > 0.00008 && Math.random() < 0.18) {
+      this.spawnParticles(hit.point.x, hit.point.y + 0.06, hit.point.z, 'sparkle', 1);
+    }
+    if (movedDistSq > 0.00006 && this.petSoundCooldown <= 0) {
+      cozyAudio.playSoftPurr();
+      this.petSoundCooldown = 0.38;
+      this.callbacks.onPetted();
+    }
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
     if (e.button !== 0) return;
     this.isPointerDown = true;
@@ -1611,23 +1701,12 @@ export class HamsterRoomEngine {
     this.updatePointerNDC(e);
     this.raycaster.setFromCamera(_mouse, this.camera);
 
-    // Hug Mode: touching the hamster's coat activates real-time fur-brushing physics!
+    // Hug Mode: click & drag on the hamster performs safe elastic pull-squeeze!
     // Dragging outside the hamster smoothly rotates the 360-degree camera.
     if (this.interactionMode === 'hug') {
       const furHits = this.raycaster.intersectObjects(this.hamster.furTouchTargets, false);
       if (furHits.length > 0) {
-        this.isHugFurDrag = true;
-        this.hasHugPrevHit = true;
-        this.controls.enabled = false;
-        _hugPrevHit.copy(furHits[0].point);
-        _hugDragVel.set(0, -0.5, 0);
-        this.hamster.applyFurTouch(furHits[0].point, _hugDragVel, furHits[0].object, 1.15, furHits[0].uv);
-        this.spawnParticles(furHits[0].point.x, furHits[0].point.y + 0.08, furHits[0].point.z, 'heart', 2);
-        if (this.petSoundCooldown <= 0) {
-          cozyAudio.playHappyChirp(2);
-          this.petSoundCooldown = 0.24;
-          this.callbacks.onPetted();
-        }
+        this.beginPullSqueeze(furHits[0]);
         return;
       }
       return;
@@ -1666,11 +1745,17 @@ export class HamsterRoomEngine {
     }
 
     if (this.interactionMode === 'care') {
+      const furHits = this.raycaster.intersectObjects(this.hamster.furTouchTargets, false);
+      if (furHits.length > 0) {
+        this.beginPullSqueeze(furHits[0]);
+        return;
+      }
       const hamHits = this.raycaster.intersectObject(this.hamster.hitProxy, false);
-      if (hamHits.length > 0) {
-        this.isPettingDrag = true;
-        this.controls.enabled = false;
-        this.performPetStroke(0, 0, 1.1, hamHits[0].point);
+      if (hamHits.length > 0 && this.hamster.furTouchTargets.length > 0) {
+        this.beginPullSqueeze({
+          ...hamHits[0],
+          object: this.hamster.furTouchTargets[0],
+        });
         return;
       }
 
@@ -1716,31 +1801,34 @@ export class HamsterRoomEngine {
   private onPointerMove = (e: PointerEvent): void => {
     this.updatePointerNDC(e);
 
-    // Real-time interactive 3D fur brushing in Hug Mode!
-    if (this.isHugFurDrag && this.interactionMode === 'hug') {
+    // Active click & drag safe pull-squeeze (both Hug Mode and Care Mode!)
+    if (this.isPullSqueezeDrag) {
       this.raycaster.setFromCamera(_mouse, this.camera);
-      const furHits = this.raycaster.intersectObjects(this.hamster.furTouchTargets, false);
-      if (furHits.length > 0) {
-        const hit = furHits[0];
-        if (this.hasHugPrevHit) {
-          _hugDragVel.subVectors(hit.point, _hugPrevHit).multiplyScalar(28);
-        } else {
-          _hugDragVel.set(0, -0.3, 0);
+      if (this.raycaster.ray.intersectPlane(_pullDragPlane, _pullCurWorld)) {
+        _pullDelta.subVectors(_pullCurWorld, _pullStartWorld);
+        const movePx = Math.hypot(
+          e.clientX - this.pointerDownPos.x,
+          e.clientY - this.pointerDownPos.y
+        );
+        if (movePx > 5) {
+          this.pullMovedEnough = true;
         }
-        _hugPrevHit.copy(hit.point);
-        this.hasHugPrevHit = true;
+        this.hamster.updatePullSqueeze(_pullDelta);
 
-        this.hamster.applyFurTouch(hit.point, _hugDragVel, hit.object, 1.0, hit.uv);
-        if (Math.random() < 0.25) {
-          this.spawnParticles(hit.point.x, hit.point.y + 0.06, hit.point.z, 'heart', 1);
+        if (this.pullMovedEnough && Math.random() < 0.14) {
+          this.spawnParticles(
+            _pullStartWorld.x,
+            _pullStartWorld.y + 0.08,
+            _pullStartWorld.z,
+            'heart',
+            1
+          );
         }
-        if (this.petSoundCooldown <= 0) {
+        if (this.pullMovedEnough && this.petSoundCooldown <= 0) {
           cozyAudio.playSoftPurr();
-          this.petSoundCooldown = 0.28;
+          this.petSoundCooldown = 0.34;
           this.callbacks.onPetted();
         }
-      } else {
-        this.hasHugPrevHit = false;
       }
       return;
     }
@@ -1758,15 +1846,29 @@ export class HamsterRoomEngine {
       return;
     }
 
+    // Do not ruffle fur while orbiting the camera with mouse button held
+    if (this.isPointerDown) {
+      this.hasHoverFurHit = false;
+      return;
+    }
+
     const now = performance.now();
-    if (now - this.lastHoverCheck < 35) return;
+    const minInterval = this.interactionMode === 'hug' ? 16 : 28;
+    if (now - this.lastHoverCheck < minInterval) return;
     this.lastHoverCheck = now;
 
     this.raycaster.setFromCamera(_mouse, this.camera);
 
+    // Hug Mode: hovering mouse over the hamster ruffles & combs the fur in real time!
     if (this.interactionMode === 'hug') {
       const furHits = this.raycaster.intersectObjects(this.hamster.furTouchTargets, false);
-      this.renderer.domElement.style.cursor = furHits.length > 0 ? 'pointer' : 'grab';
+      if (furHits.length > 0) {
+        this.handleHoverFurRuffle(now, furHits[0]);
+        this.renderer.domElement.style.cursor = 'grab';
+      } else {
+        this.hasHoverFurHit = false;
+        this.renderer.domElement.style.cursor = 'grab';
+      }
       return;
     }
 
@@ -1781,6 +1883,14 @@ export class HamsterRoomEngine {
     }
 
     if (this.interactionMode === 'care') {
+      const furHits = this.raycaster.intersectObjects(this.hamster.furTouchTargets, false);
+      if (furHits.length > 0) {
+        this.handleHoverFurRuffle(now, furHits[0]);
+        this.renderer.domElement.style.cursor = 'grab';
+        return;
+      }
+      this.hasHoverFurHit = false;
+
       const hamHits = this.raycaster.intersectObject(this.hamster.hitProxy, false);
       if (hamHits.length > 0) {
         this.renderer.domElement.style.cursor = 'grab';
@@ -1819,10 +1929,50 @@ export class HamsterRoomEngine {
       }
     }
 
-    if (this.isHugFurDrag) {
-      this.isHugFurDrag = false;
-      this.hasHugPrevHit = false;
+    if (this.isPullSqueezeDrag) {
+      this.isPullSqueezeDrag = false;
       this.controls.enabled = true;
+      this.hamster.endPullSqueeze();
+
+      if (!this.pullMovedEnough && this.pullGrabbedMesh) {
+        // Quick tap: gentle localized plush pat + tangent fur ripple
+        this.hamster.applyGentlePat(
+          _pullStartWorld,
+          _pullNormalWorld,
+          this.pullGrabbedMesh,
+          this.pullGrabbedUv
+        );
+        this.spawnParticles(
+          _pullStartWorld.x,
+          _pullStartWorld.y + 0.08,
+          _pullStartWorld.z,
+          'heart',
+          2
+        );
+        if (this.petSoundCooldown <= 0) {
+          cozyAudio.playHappyChirp(2);
+          this.petSoundCooldown = 0.24;
+          this.callbacks.onPetted();
+        }
+      } else {
+        // Released a pull-squeeze drag: happy elastic rebound!
+        this.spawnParticles(
+          _pullStartWorld.x,
+          _pullStartWorld.y + 0.1,
+          _pullStartWorld.z,
+          'heart',
+          3
+        );
+        if (this.petSoundCooldown <= 0) {
+          cozyAudio.playHappyChirp(3);
+          this.petSoundCooldown = 0.24;
+          this.callbacks.onPetted();
+        }
+      }
+
+      this.pullGrabbedMesh = null;
+      this.pullGrabbedUv = undefined;
+      this.renderer.domElement.style.cursor = 'grab';
       return;
     }
 
@@ -2791,7 +2941,7 @@ export class HamsterRoomEngine {
       this.hamsterPose = 'idle';
       this.hamster.triggerCheekPuff(0);
       this.aiTimer -= dt;
-      if (this.aiTimer <= 0 && !this.isPettingDrag) {
+      if (this.aiTimer <= 0 && !this.isPettingDrag && !this.isPullSqueezeDrag) {
         this.chooseNextAutonomousActivity();
       }
     }
@@ -2844,7 +2994,7 @@ export class HamsterRoomEngine {
   }
 
   private updateCameraFollow(dt: number): void {
-    if (this.cameraMode === 'hamster' && !this.isPettingDrag) {
+    if (this.cameraMode === 'hamster' && !this.isPettingDrag && !this.isPullSqueezeDrag) {
       this.camGoalTarget.set(this.hamsterPos.x, 0.36, this.hamsterPos.z);
       this.controls.target.lerp(this.camGoalTarget, 1 - Math.exp(-5 * dt));
     }

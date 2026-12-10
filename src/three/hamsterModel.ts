@@ -7,6 +7,12 @@ import {
   createFurBumpTexture,
 } from './textures';
 import { FurCombMap } from './furCombMap';
+import {
+  DEFAULT_BELLY_PULL_LIMITS,
+  DEFAULT_HEAD_PULL_LIMITS,
+  DEFAULT_TORSO_PULL_LIMITS,
+  SoftBodyPullSpring,
+} from './softBodyPull';
 
 export type HamsterPose =
   | 'idle'
@@ -18,15 +24,23 @@ export type HamsterPose =
   | 'wheel_run'
   | 'hug';
 
+export type FurRegion = 'torso' | 'belly' | 'head';
+
 interface FurTouchSpring {
   pos: THREE.Vector3; // local space on its region mesh
   disp: THREE.Vector3; // current bent fur displacement vector
   vel: THREE.Vector3; // spring velocity
-  strength: number; // 0..1 active indentation / parting energy
+  strength: number; // 0..1 active ruffling energy
   targetStrength: number;
 }
 
-interface FurShaderUniforms {
+interface SkinPullUniforms {
+  uPullPos: { value: THREE.Vector3 };
+  uPullDisp: { value: THREE.Vector3 };
+  uPullInvR2: { value: number };
+}
+
+interface FurShaderUniforms extends SkinPullUniforms {
   uTime: { value: number };
   uFurLength: { value: number };
   uFurTile: { value: number };
@@ -56,14 +70,36 @@ interface GroomingConfig {
 
 // Pre-allocated scratch objects for zero-GC updates
 const _localPoint = new THREE.Vector3();
+const _localNormal = new THREE.Vector3();
 const _localVel = new THREE.Vector3();
 const _invQuat = new THREE.Quaternion();
+const _invMat = new THREE.Matrix4();
 const _worldPos = new THREE.Vector3();
 const _identityMatrix = new THREE.Matrix4();
 const _nrm = new THREE.Vector3();
 const _pos = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _sweep = new THREE.Vector3();
+
+// Shared GLSL helper so base skin meshes and their instanced fur shells deform identically
+const SKIN_PULL_GLSL = `
+uniform vec3 uPullPos;
+uniform vec3 uPullDisp;
+uniform float uPullInvR2;
+
+vec3 evalSkinPull(vec3 localP, vec3 nrm, vec3 pullPos, vec3 pullDisp, float pullInvR2) {
+  float dispLen2 = dot(pullDisp, pullDisp);
+  if (dispLen2 < 1e-7) return vec3(0.0);
+  vec3 toVert = localP - pullPos;
+  float d2 = dot(toVert, toVert);
+  float w = exp(-d2 * pullInvR2);
+  if (w < 0.001) return vec3(0.0);
+  float ring = d2 * pullInvR2 * exp(1.0 - d2 * pullInvR2);
+  float inward = max(0.0, -dot(pullDisp, nrm));
+  vec3 bulge = nrm * (inward * 0.22 * ring);
+  return pullDisp * w + bulge;
+}
+`;
 
 function wrapAngleDelta(delta: number): number {
   let d = delta;
@@ -181,27 +217,44 @@ export class ProceduralHamster {
   private tailGroup: THREE.Group;
   private whiskerGroup: THREE.Group;
 
-  // Fur materials, coherent strand map & instanced physics uniforms (separate body vs head regions)
+  // Fur materials, coherent strand map & coupled skin+fur physics uniforms (torso, belly, head, accent)
   private baseFurMat: THREE.MeshPhysicalMaterial;
+  private torsoSkinMat: THREE.MeshPhysicalMaterial;
+  private headSkinMat: THREE.MeshPhysicalMaterial;
+  private bellySkinMat: THREE.MeshPhysicalMaterial;
   private torsoShellMat: THREE.MeshPhysicalMaterial;
   private headShellMat: THREE.MeshPhysicalMaterial;
   private bellyShellMat: THREE.MeshPhysicalMaterial;
   private cheekShellMat: THREE.MeshPhysicalMaterial;
-  private bodyUniforms: FurShaderUniforms;
+  private tailShellMat: THREE.MeshPhysicalMaterial;
+  private torsoUniforms: FurShaderUniforms;
+  private bellyUniforms: FurShaderUniforms;
   private headUniforms: FurShaderUniforms;
+  private accentUniforms: FurShaderUniforms;
   private earInnerMat: THREE.MeshStandardMaterial;
   private bellyMat: THREE.MeshPhysicalMaterial;
   private furBumpTex: THREE.CanvasTexture;
   private furStrandTex: THREE.DataTexture;
-  private bodyCombMap: FurCombMap;
+  private torsoCombMap: FurCombMap;
+  private bellyCombMap: FurCombMap;
   private headCombMap: FurCombMap;
+  private accentCombMap: FurCombMap;
   private currentCoatTex: THREE.CanvasTexture;
 
-  // Separate 4-slot spring-damper touch buffers for body & head (fixes cross-region phantom dents)
-  private bodyFurSprings: FurTouchSpring[] = [];
+  // Separate 4-slot tangent ruffle spring buffers per region (prevents cross-region phantom ripples)
+  private torsoFurSprings: FurTouchSpring[] = [];
+  private bellyFurSprings: FurTouchSpring[] = [];
   private headFurSprings: FurTouchSpring[] = [];
-  private nextBodySpringIdx = 0;
+  private nextTorsoSpringIdx = 0;
+  private nextBellySpringIdx = 0;
   private nextHeadSpringIdx = 0;
+
+  // Coupled soft-body pull-squeeze springs (shared by base skin mesh AND fur shells!)
+  private torsoPullSpring = new SoftBodyPullSpring(DEFAULT_TORSO_PULL_LIMITS);
+  private bellyPullSpring = new SoftBodyPullSpring(DEFAULT_BELLY_PULL_LIMITS);
+  private headPullSpring = new SoftBodyPullSpring(DEFAULT_HEAD_PULL_LIMITS);
+  private activePullMesh: THREE.Object3D | null = null;
+  private activePullRegion: FurRegion | null = null;
 
   // Linear + angular velocity fur inertia
   private prevWorldPos = new THREE.Vector3();
@@ -252,22 +305,18 @@ export class ProceduralHamster {
     this.shellCount = isSoftwareGl ? 6 : 14;
     const spec = HAMSTER_BREEDS[breedId];
 
-    // Initialize separate 4-slot fur touch springs for body & head
+    // Initialize separate 4-slot fur ruffle springs per region
+    const makeSpring = (): FurTouchSpring => ({
+      pos: new THREE.Vector3(0, 10, 0),
+      disp: new THREE.Vector3(),
+      vel: new THREE.Vector3(),
+      strength: 0,
+      targetStrength: 0,
+    });
     for (let i = 0; i < 4; i++) {
-      this.bodyFurSprings.push({
-        pos: new THREE.Vector3(0, 10, 0),
-        disp: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        strength: 0,
-        targetStrength: 0,
-      });
-      this.headFurSprings.push({
-        pos: new THREE.Vector3(0, 10, 0),
-        disp: new THREE.Vector3(),
-        vel: new THREE.Vector3(),
-        strength: 0,
-        targetStrength: 0,
-      });
+      this.torsoFurSprings.push(makeSpring());
+      this.bellyFurSprings.push(makeSpring());
+      this.headFurSprings.push(makeSpring());
     }
 
     this.root = new THREE.Group();
@@ -300,30 +349,37 @@ export class ProceduralHamster {
     this.currentCoatTex = createBreedCoatTexture(spec, maxAnisotropy);
     this.furBumpTex = createFurBumpTexture();
     this.furStrandTex = createCoherentFurStrandTexture(256, 137);
-    this.bodyCombMap = new FurCombMap(64);
+    this.torsoCombMap = new FurCombMap(64);
+    this.bellyCombMap = new FurCombMap(64);
     this.headCombMap = new FurCombMap(64);
+    this.accentCombMap = new FurCombMap(32);
 
-    this.baseFurMat = new THREE.MeshPhysicalMaterial({
-      map: this.currentCoatTex,
-      bumpMap: this.furBumpTex,
-      bumpScale: 0.018,
-      roughness: 0.9,
-      metalness: 0.0,
-      sheen: 0.88,
-      sheenRoughness: 0.7,
-      sheenColor: new THREE.Color('#FFF5E8'),
-    });
+    const makeBaseCoatMat = () =>
+      new THREE.MeshPhysicalMaterial({
+        map: this.currentCoatTex,
+        bumpMap: this.furBumpTex,
+        bumpScale: 0.018,
+        roughness: 0.9,
+        metalness: 0.0,
+        sheen: 0.88,
+        sheenRoughness: 0.7,
+        sheenColor: new THREE.Color('#FFF5E8'),
+      });
 
-    this.bellyMat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(spec.bellyColor),
-      bumpMap: this.furBumpTex,
-      bumpScale: 0.014,
-      roughness: 0.92,
-      metalness: 0.0,
-      sheen: 0.72,
-      sheenRoughness: 0.78,
-      sheenColor: new THREE.Color('#FFFFFF'),
-    });
+    const makeBaseBellyMat = () =>
+      new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(spec.bellyColor),
+        bumpMap: this.furBumpTex,
+        bumpScale: 0.014,
+        roughness: 0.92,
+        metalness: 0.0,
+        sheen: 0.72,
+        sheenRoughness: 0.78,
+        sheenColor: new THREE.Color('#FFFFFF'),
+      });
+
+    this.baseFurMat = makeBaseCoatMat();
+    this.bellyMat = makeBaseBellyMat();
 
     this.earInnerMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(spec.earInnerColor),
@@ -331,14 +387,27 @@ export class ProceduralHamster {
       metalness: 0.0,
     });
 
-    // Shared uniform blocks for instanced fur shells (body vs head)
-    this.bodyUniforms = this.createFurUniforms(3.4, this.bodyCombMap.texture);
-    this.headUniforms = this.createFurUniforms(3.0, this.headCombMap.texture);
+    // Coupled uniform blocks shared by each region's base skin mesh AND instanced fur shells
+    this.torsoUniforms = this.createFurUniforms(3.4, this.torsoCombMap.texture, this.torsoPullSpring.invRadiusSq);
+    this.bellyUniforms = this.createFurUniforms(3.2, this.bellyCombMap.texture, this.bellyPullSpring.invRadiusSq);
+    this.headUniforms = this.createFurUniforms(3.0, this.headCombMap.texture, this.headPullSpring.invRadiusSq);
+    this.accentUniforms = this.createFurUniforms(3.0, this.accentCombMap.texture, 20.0);
 
+    // Base skin materials with coupled pull-squeeze vertex deformation
+    this.torsoSkinMat = makeBaseCoatMat();
+    this.attachSkinPullShader(this.torsoSkinMat, this.torsoUniforms, 'torso');
+
+    this.headSkinMat = makeBaseCoatMat();
+    this.attachSkinPullShader(this.headSkinMat, this.headUniforms, 'head');
+
+    this.bellySkinMat = makeBaseBellyMat();
+    this.attachSkinPullShader(this.bellySkinMat, this.bellyUniforms, 'belly');
+
+    // Instanced fur shell materials sharing the EXACT SAME region uniforms as their skin
     this.torsoShellMat = this.createInstancedShellMaterial(
       this.currentCoatTex,
       null,
-      this.bodyUniforms,
+      this.torsoUniforms,
       'torso'
     );
     this.headShellMat = this.createInstancedShellMaterial(
@@ -350,28 +419,34 @@ export class ProceduralHamster {
     this.bellyShellMat = this.createInstancedShellMaterial(
       null,
       spec.bellyColor,
-      this.bodyUniforms,
+      this.bellyUniforms,
       'belly'
     );
     this.cheekShellMat = this.createInstancedShellMaterial(
       null,
       spec.bellyColor,
-      this.headUniforms,
+      this.accentUniforms,
       'cheek'
     );
+    this.tailShellMat = this.createInstancedShellMaterial(
+      null,
+      spec.bellyColor,
+      this.accentUniforms,
+      'tail'
+    );
 
-    // --- 1. Plump sculpted torso (pear-shaped via LatheGeometry + 14 instanced shells) ---
+    // --- 1. Plump sculpted torso (pear-shaped + 14 root-locked instanced shells) ---
     const torsoGeo = bakeFurGroomingAttributes(this.createTorsoGeometry(), {
       baseLength: 1.0,
       sweepBack: 0.62,
       sweepDown: 0.22,
       kind: 'torso',
     });
-    const torsoMesh = new THREE.Mesh(torsoGeo, this.baseFurMat);
+    const torsoMesh = new THREE.Mesh(torsoGeo, this.torsoSkinMat);
     torsoMesh.position.set(0, 0.24, -0.02);
     torsoMesh.castShadow = true;
     torsoMesh.receiveShadow = true;
-    torsoMesh.userData = { role: 'hamster_fur', region: 'body' };
+    torsoMesh.userData = { role: 'hamster_fur', region: 'torso' as FurRegion };
     this.rumpGroup.add(torsoMesh);
     this.furTouchTargets.push(torsoMesh);
 
@@ -379,17 +454,17 @@ export class ProceduralHamster {
     torsoShells.position.copy(torsoMesh.position);
     this.rumpGroup.add(torsoShells);
 
-    // Soft furry belly puff underneath (now with matching short plush shells!)
+    // Soft furry belly puff underneath (coupled skin + short plush shells)
     const bellyGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.22, 22, 18), {
       baseLength: 0.58,
       sweepBack: 0.55,
       sweepDown: 0.15,
       kind: 'belly',
     });
-    const bellyMesh = new THREE.Mesh(bellyGeo, this.bellyMat);
+    const bellyMesh = new THREE.Mesh(bellyGeo, this.bellySkinMat);
     bellyMesh.scale.set(0.95, 0.72, 1.18);
     bellyMesh.position.set(0, 0.17, 0.02);
-    bellyMesh.userData = { role: 'hamster_fur', region: 'body' };
+    bellyMesh.userData = { role: 'hamster_fur', region: 'belly' as FurRegion };
     this.rumpGroup.add(bellyMesh);
     this.furTouchTargets.push(bellyMesh);
 
@@ -409,11 +484,11 @@ export class ProceduralHamster {
       sweepDown: 0.18,
       kind: 'head',
     });
-    const headMesh = new THREE.Mesh(headGeo, this.baseFurMat);
+    const headMesh = new THREE.Mesh(headGeo, this.headSkinMat);
     headMesh.scale.set(1.06, 0.94, 1.04);
     headMesh.castShadow = true;
     headMesh.receiveShadow = true;
-    headMesh.userData = { role: 'hamster_fur', region: 'head' };
+    headMesh.userData = { role: 'hamster_fur', region: 'head' as FurRegion };
     this.headGroup.add(headMesh);
     this.furTouchTargets.push(headMesh);
 
@@ -575,7 +650,7 @@ export class ProceduralHamster {
     const tailCore = new THREE.Mesh(tailGeo, this.bellyMat);
     tailCore.castShadow = true;
     this.tailGroup.add(tailCore);
-    this.tailGroup.add(this.createInstancedFurShells(tailGeo, this.bellyShellMat));
+    this.tailGroup.add(this.createInstancedFurShells(tailGeo, this.tailShellMat));
     this.rumpGroup.add(this.tailGroup);
 
     // --- 10. Simplified Invisible Hit Proxy for Care Mode Raycasting ---
@@ -590,8 +665,15 @@ export class ProceduralHamster {
     this.applyBreedVisuals(breedId);
   }
 
-  private createFurUniforms(tile: number, combMapTex: THREE.DataTexture): FurShaderUniforms {
+  private createFurUniforms(
+    tile: number,
+    combMapTex: THREE.DataTexture,
+    pullInvR2: number
+  ): FurShaderUniforms {
     return {
+      uPullPos: { value: new THREE.Vector3(0, 10, 0) },
+      uPullDisp: { value: new THREE.Vector3() },
+      uPullInvR2: { value: pullInvR2 },
       uTime: { value: 0 },
       uFurLength: { value: 0.048 },
       uFurTile: { value: tile },
@@ -610,6 +692,38 @@ export class ProceduralHamster {
       uTouchPos3: { value: new THREE.Vector3(0, 10, 0) },
       uTouchDisp3: { value: new THREE.Vector3() },
       uTouchStrength3: { value: 0 },
+    };
+  }
+
+  /**
+   * Attaches the localized soft-body pull-squeeze vertex deformation to a base skin mesh.
+   * Shares the EXACT same `uPullPos`, `uPullDisp`, `uPullInvR2` uniforms as its fur shells
+   * so skin and fur always stretch and squeeze as one attached plush body.
+   */
+  private attachSkinPullShader(
+    mat: THREE.MeshPhysicalMaterial,
+    uniforms: SkinPullUniforms,
+    cacheTag: string
+  ): void {
+    mat.customProgramCacheKey = () => `hamster_skin_pull_${cacheTag}`;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uPullPos = uniforms.uPullPos;
+      shader.uniforms.uPullDisp = uniforms.uPullDisp;
+      shader.uniforms.uPullInvR2 = uniforms.uPullInvR2;
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          ${SKIN_PULL_GLSL}
+          `
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          transformed += evalSkinPull(position, objectNormal, uPullPos, uPullDisp, uPullInvR2);
+          `
+        );
     };
   }
 
@@ -661,18 +775,19 @@ export class ProceduralHamster {
   }
 
   /**
-   * Extends MeshPhysicalMaterial with instanced, groomed, coherent-strand fur physics:
-   * - Single-draw instanced shells driven by `aShellHeight`
-   * - Per-vertex grooming (`aFurLength`, `aFurDir`, `aFurAO`) for sleek natural coat lie
-   * - Quadratic gravity + linear/angular inertial sway + 4-slot spring touch parting
-   * - Coherent multi-shell strand sampling (`uFurStrandMap`) with alpha-to-coverage tapering
+   * Extends MeshPhysicalMaterial with coupled, strictly root-locked instanced fur physics:
+   * 1. Deforms the base skin vertex identically via `evalSkinPull` (100% locked to body mesh).
+   * 2. Extrudes shells from the deformed skin with `furOffset == 0` at root (`h = 0`).
+   * 3. Projects comb-map, ruffle springs, and inertial sway strictly onto the local tangent
+   *    plane with arc-length-preserving cantilever bending (`h` growth, `h^2` bend) so fur
+   *    parts and ruffles naturally without ever floating off or sinking into the body.
    */
   private attachFurPhysicsShader(
     mat: THREE.MeshPhysicalMaterial,
     uniforms: FurShaderUniforms,
     cacheTag: string
   ): void {
-    mat.customProgramCacheKey = () => `hamster_inst_fur_${cacheTag}_${this.isSoftwareGl ? 'sw' : 'hw'}`;
+    mat.customProgramCacheKey = () => `hamster_inst_fur_v2_${cacheTag}_${this.isSoftwareGl ? 'sw' : 'hw'}`;
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
 
@@ -680,6 +795,7 @@ export class ProceduralHamster {
         .replace(
           '#include <common>',
           `#include <common>
+          ${SKIN_PULL_GLSL}
           attribute float aShellHeight;
           attribute float aFurLength;
           attribute vec3 aFurDir;
@@ -704,50 +820,75 @@ export class ProceduralHamster {
           varying float vFurTipAO;
           varying vec2 vFurUv;
 
-          vec3 evalFurTouch(vec3 localP, vec3 nrm, vec3 tPos, vec3 tDisp, float tStr) {
+          vec3 evalFurRuffle(vec3 localP, vec3 nrm, vec3 tPos, vec3 tDisp, float tStr) {
             if (tStr <= 0.001) return vec3(0.0);
             vec3 toVert = localP - tPos;
             float dist = length(toVert);
-            float influence = exp(-dist * dist * 16.5) * tStr;
+            float influence = exp(-dist * dist * 20.0) * tStr;
             if (influence <= 0.0005) return vec3(0.0);
             vec3 radial = dist > 0.001 ? normalize(toVert) : vec3(0.0, 1.0, 0.0);
-            vec3 partPush = (radial - nrm * dot(radial, nrm)) * 0.032 * influence;
-            vec3 pressIn = -nrm * (0.022 * influence);
-            return (tDisp * influence + partPush + pressIn);
+            vec3 radialTan = radial - nrm * dot(radial, nrm);
+            vec3 dispTan = tDisp - nrm * dot(tDisp, nrm);
+            return (dispTan * 7.5 + radialTan * 0.42) * influence;
           }
           `
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
+          // Stage 1: Identical coupled skin deformation so hair follicles stay glued to skin
+          vec3 skinDelta = evalSkinPull(position, objectNormal, uPullPos, uPullDisp, uPullInvR2);
+          transformed += skinDelta;
+
+          // Stage 2: Root-locked, tangent-constrained, arc-length-preserving cantilever fur
           float h = aShellHeight;
           float h2 = h * h;
           vShellHeight = h;
           vFurUv = uv;
 
-          // Gentle organic breathing flutter in outer guard hairs
-          float breeze = sin(uTime * 3.1 + position.x * 16.0 + position.z * 14.0) * 0.002 * h2;
+          // Gentle organic breathing flutter + inertial sway (tangent-projected)
+          vec3 rawBreeze = vec3(
+            sin(uTime * 3.1 + position.x * 16.0 + position.z * 14.0) * 0.045,
+            0.0,
+            cos(uTime * 2.7 + position.x * 12.0 + position.z * 15.0) * 0.032
+          );
+          vec3 swayRaw = uGravitySway * 10.0 + rawBreeze;
+          vec3 swayTan = swayRaw - objectNormal * dot(swayRaw, objectNormal);
 
-          // Sample dynamic 64x64 UV comb-map for lingering brushed/parted paths
+          // Dynamic 64x64 UV comb-map for lingering brushed/parted paths (tangent-projected)
           vec4 combSample = texture2D(uCombMap, uv);
-          vec3 combDir = combSample.rgb * 2.0 - 1.0;
+          vec3 combRaw = combSample.rgb * 2.0 - 1.0;
+          vec3 combTan = combRaw - objectNormal * dot(combRaw, objectNormal);
           float combFlat = combSample.a;
-          float combLenScale = mix(1.0, 0.56, combFlat);
 
-          // Blend outward normal at root into groomed coat-lie direction toward tips
+          // 4-slot interactive ruffle ripples (strictly tangent-projected)
+          vec3 ruffleTan = vec3(0.0);
+          ruffleTan += evalFurRuffle(position, objectNormal, uTouchPos0, uTouchDisp0, uTouchStrength0);
+          ruffleTan += evalFurRuffle(position, objectNormal, uTouchPos1, uTouchDisp1, uTouchStrength1);
+          ruffleTan += evalFurRuffle(position, objectNormal, uTouchPos2, uTouchDisp2, uTouchStrength2);
+          ruffleTan += evalFurRuffle(position, objectNormal, uTouchPos3, uTouchDisp3, uTouchStrength3);
+
+          vec3 totalBend = combTan * 0.72 + ruffleTan * 0.85 + swayTan * 0.55;
+          float bendMag = length(totalBend);
+          float maxBend = 0.92;
+          if (bendMag > maxBend) {
+            totalBend *= maxBend / bendMag;
+            bendMag = maxBend;
+          }
+
+          float L = uFurLength * aFurLength;
+          float normalScale = sqrt(max(0.28, 1.0 - bendMag * bendMag * 0.52)) * mix(1.0, 0.68, combFlat);
           vec3 growDir = normalize(mix(objectNormal, aFurDir, 0.25 + 0.55 * h));
-          vec3 furOffset = growDir * (h * uFurLength * aFurLength * combLenScale);
-          furOffset += combDir * (0.056 * (0.25 + 0.75 * h2) * aFurLength);
-          furOffset += (uGravitySway + vec3(breeze, 0.0, breeze * 0.6)) * (h2 * aFurLength);
+          vec3 furOffset = growDir * (h * L * normalScale) + totalBend * (h2 * L * 1.15);
 
-          // Accumulate 4 interactive spring-physics touch impulses
-          vec3 touchAccum = vec3(0.0);
-          touchAccum += evalFurTouch(position, objectNormal, uTouchPos0, uTouchDisp0, uTouchStrength0);
-          touchAccum += evalFurTouch(position, objectNormal, uTouchPos1, uTouchDisp1, uTouchStrength1);
-          touchAccum += evalFurTouch(position, objectNormal, uTouchPos2, uTouchDisp2, uTouchStrength2);
-          touchAccum += evalFurTouch(position, objectNormal, uTouchPos3, uTouchDisp3, uTouchStrength3);
+          // Safety guarantee: shells never invert or sink beneath the skin surface
+          float outProj = dot(furOffset, objectNormal);
+          float minOut = h * L * 0.16;
+          if (outProj < minOut) {
+            furOffset += objectNormal * (minOut - outProj);
+          }
 
-          transformed += furOffset + touchAccum * (0.35 + 0.95 * h2);
+          transformed += furOffset;
           vFurTipAO = aFurAO * mix(0.72, 1.08, h) * mix(1.0, 0.88, combFlat * (1.0 - h));
           `
         );
@@ -848,14 +989,20 @@ export class ProceduralHamster {
 
     this.baseFurMat.map = newCoat;
     this.baseFurMat.needsUpdate = true;
+    this.torsoSkinMat.map = newCoat;
+    this.torsoSkinMat.needsUpdate = true;
+    this.headSkinMat.map = newCoat;
+    this.headSkinMat.needsUpdate = true;
     this.torsoShellMat.map = newCoat;
     this.torsoShellMat.needsUpdate = true;
     this.headShellMat.map = newCoat;
     this.headShellMat.needsUpdate = true;
 
     this.bellyMat.color.set(spec.bellyColor);
+    this.bellySkinMat.color.set(spec.bellyColor);
     this.bellyShellMat.color.set(spec.bellyColor);
     this.cheekShellMat.color.set(spec.bellyColor);
+    this.tailShellMat.color.set(spec.bellyColor);
     this.earInnerMat.color.set(spec.earInnerColor);
 
     const showBrows = Boolean(spec.eyebrowColor);
@@ -865,9 +1012,51 @@ export class ProceduralHamster {
     this.root.scale.set(spec.scale * spec.chubbiness, spec.scale, spec.scale);
   }
 
+  private resolveRegion(hitMesh?: THREE.Object3D): FurRegion {
+    const r = hitMesh?.userData?.region;
+    if (r === 'head') return 'head';
+    if (r === 'belly') return 'belly';
+    return 'torso';
+  }
+
+  private getPullSpringForRegion(region: FurRegion): SoftBodyPullSpring {
+    if (region === 'head') return this.headPullSpring;
+    if (region === 'belly') return this.bellyPullSpring;
+    return this.torsoPullSpring;
+  }
+
+  private getFurSpringsForRegion(region: FurRegion): FurTouchSpring[] {
+    if (region === 'head') return this.headFurSprings;
+    if (region === 'belly') return this.bellyFurSprings;
+    return this.torsoFurSprings;
+  }
+
+  private getCombMapForRegion(region: FurRegion): FurCombMap {
+    if (region === 'head') return this.headCombMap;
+    if (region === 'belly') return this.bellyCombMap;
+    return this.torsoCombMap;
+  }
+
+  private nextSpringIndexForRegion(region: FurRegion): number {
+    if (region === 'head') {
+      const idx = this.nextHeadSpringIdx;
+      this.nextHeadSpringIdx = (idx + 1) % this.headFurSprings.length;
+      return idx;
+    }
+    if (region === 'belly') {
+      const idx = this.nextBellySpringIdx;
+      this.nextBellySpringIdx = (idx + 1) % this.bellyFurSprings.length;
+      return idx;
+    }
+    const idx = this.nextTorsoSpringIdx;
+    this.nextTorsoSpringIdx = (idx + 1) % this.torsoFurSprings.length;
+    return idx;
+  }
+
   /**
-   * Real 3D fur-brushing physics impulse at an exact world-space contact point on the hamster's coat.
-   * Routes touches to separate body vs head spring pools so brushing the head never dents the torso.
+   * Real-time 3D fur-ruffling / brushing impulse at an exact world-space contact point.
+   * Used on mouse hover so gliding across the coat parts & combs the fur tangentially
+   * WITHOUT squashing or detaching the body!
    */
   public applyFurTouch(
     worldPoint: THREE.Vector3,
@@ -876,8 +1065,8 @@ export class ProceduralHamster {
     intensity = 1.0,
     hitUv?: THREE.Vector2
   ): void {
-    const isHead = hitMesh?.userData?.region === 'head';
-    const targetObj = hitMesh ?? this.rumpGroup;
+    const region = this.resolveRegion(hitMesh);
+    const targetObj = hitMesh ?? this.furTouchTargets[0] ?? this.rumpGroup;
     _localPoint.copy(worldPoint);
     targetObj.worldToLocal(_localPoint);
 
@@ -888,9 +1077,9 @@ export class ProceduralHamster {
       _localVel.multiplyScalar(Math.min(0.11, velMag * 0.055) / velMag);
     }
 
-    // Paint lingering directional brush path into the 64x64 UV comb-map
+    // Paint lingering directional brush path into the region's 64x64 UV comb-map
     if (hitUv) {
-      const combMap = isHead ? this.headCombMap : this.bodyCombMap;
+      const combMap = this.getCombMapForRegion(region);
       combMap.applyBrush(
         hitUv.x,
         hitUv.y,
@@ -898,22 +1087,16 @@ export class ProceduralHamster {
         _localVel.y,
         _localVel.z,
         intensity,
-        isHead ? 0.16 : 0.13
+        region === 'head' ? 0.16 : 0.13
       );
     }
 
-    const pool = isHead ? this.headFurSprings : this.bodyFurSprings;
+    const pool = this.getFurSpringsForRegion(region);
     let slot = pool.find(
       (s) => s.strength > 0.12 && s.pos.distanceToSquared(_localPoint) < 0.018
     );
     if (!slot) {
-      if (isHead) {
-        slot = pool[this.nextHeadSpringIdx];
-        this.nextHeadSpringIdx = (this.nextHeadSpringIdx + 1) % pool.length;
-      } else {
-        slot = pool[this.nextBodySpringIdx];
-        this.nextBodySpringIdx = (this.nextBodySpringIdx + 1) % pool.length;
-      }
+      slot = pool[this.nextSpringIndexForRegion(region)];
       slot.pos.copy(_localPoint);
       slot.disp.set(0, 0, 0);
       slot.vel.set(0, 0, 0);
@@ -922,27 +1105,124 @@ export class ProceduralHamster {
     }
 
     slot.vel.addScaledVector(_localVel, 14.0 * intensity);
-    slot.strength = Math.min(1.35, slot.strength + 0.85 * intensity);
+    slot.strength = Math.min(1.25, slot.strength + 0.72 * intensity);
     slot.targetStrength = 0;
 
-    // Affectionate body spring response, rump jiggle & ear wiggle
-    this.squishVel -= 2.4 * intensity;
-    this.rumpJiggleVelY -= 1.8 * intensity;
-    this.earFlopVel += 6.5 * intensity;
-    this.happyEyeTimer = 1.8;
-    this.petGlowTimer = 1.4;
+    // Gentle sensory pleasure response (happy eyes + subtle ear twitch, NO pancake squashing!)
+    this.earFlopVel = THREE.MathUtils.clamp(this.earFlopVel + 1.6 * intensity, -6, 6);
+    this.happyEyeTimer = Math.max(this.happyEyeTimer, 1.35);
+    this.petGlowTimer = Math.max(this.petGlowTimer, 1.0);
     this.groomTimer = 0;
   }
 
   /**
+   * Begins a safe elastic pull-squeeze grab at an exact surface point on the hamster's body.
+   * Both the base skin mesh and its attached instanced fur shells deform identically.
+   */
+  public startPullSqueeze(
+    worldPoint: THREE.Vector3,
+    worldNormal: THREE.Vector3,
+    hitMesh: THREE.Object3D
+  ): void {
+    const region = this.resolveRegion(hitMesh);
+    this.activePullMesh = hitMesh;
+    this.activePullRegion = region;
+
+    _localPoint.copy(worldPoint);
+    hitMesh.worldToLocal(_localPoint);
+
+    hitMesh.getWorldQuaternion(_invQuat).invert();
+    _localNormal.copy(worldNormal).applyQuaternion(_invQuat).normalize();
+
+    this.getPullSpringForRegion(region).startGrab(_localPoint, _localNormal);
+    this.earFlopVel = THREE.MathUtils.clamp(this.earFlopVel + 2.8, -7, 7);
+    this.happyEyeTimer = Math.max(this.happyEyeTimer, 1.8);
+    this.petGlowTimer = Math.max(this.petGlowTimer, 1.4);
+    this.groomTimer = 0;
+  }
+
+  /**
+   * Updates the active safe pull-squeeze target from a world-space drag vector.
+   * Pulling outward stretches the plush skin+fur gently; pushing inward squishes/dimples it.
+   */
+  public updatePullSqueeze(worldDelta: THREE.Vector3): void {
+    if (!this.activePullMesh || !this.activePullRegion) return;
+
+    // Transform world drag delta into the grabbed mesh's local space (accounting for scale & rotation)
+    this.activePullMesh.updateWorldMatrix(true, false);
+    _invMat.copy(this.activePullMesh.matrixWorld).invert();
+    _localVel.copy(worldDelta).transformDirection(_invMat);
+    // Preserve world-to-local scale factor so drag distance feels 1:1 in world space
+    const worldScale = this.activePullMesh.getWorldScale(_pos);
+    const avgScale = Math.max(0.05, (worldScale.x + worldScale.y + worldScale.z) / 3);
+    _localVel.copy(worldDelta).applyQuaternion(
+      this.activePullMesh.getWorldQuaternion(_invQuat).invert()
+    ).divideScalar(avgScale);
+
+    const spring = this.getPullSpringForRegion(this.activePullRegion);
+    spring.updateGrabDelta(_localVel);
+
+    // Subtle sympathetic whole-body lean toward the pull (gentle, never squashing flat)
+    this.root.getWorldQuaternion(_invQuat).invert();
+    _dir.copy(worldDelta).applyQuaternion(_invQuat);
+    this.tiltZVel = THREE.MathUtils.clamp(this.tiltZVel - _dir.x * 1.4, -3.5, 3.5);
+    this.tiltXVel = THREE.MathUtils.clamp(this.tiltXVel + _dir.z * 1.1, -3.0, 3.0);
+
+    this.happyEyeTimer = Math.max(this.happyEyeTimer, 1.6);
+    this.petGlowTimer = Math.max(this.petGlowTimer, 1.2);
+    this.groomTimer = 0;
+  }
+
+  /**
+   * Releases the active pull-squeeze grab so the plush skin & fur boing back elastically.
+   */
+  public endPullSqueeze(): void {
+    if (!this.activePullRegion) return;
+    const spring = this.getPullSpringForRegion(this.activePullRegion);
+    const ratio = Math.abs(spring.getSignedNormalRatio());
+    spring.endGrab();
+    this.activePullMesh = null;
+    this.activePullRegion = null;
+
+    // Playful plush rebound jiggle & ear wiggle on release
+    this.earFlopVel += 4.2 + ratio * 3.5;
+    this.rumpJiggleVelY += 1.2 + ratio * 1.4;
+    this.happyEyeTimer = Math.max(this.happyEyeTimer, 1.8);
+    this.petGlowTimer = Math.max(this.petGlowTimer, 1.4);
+  }
+
+  /**
+   * Quick tap on the hamster: localized plush pat dimple + gentle tangent fur ripple.
+   */
+  public applyGentlePat(
+    worldPoint: THREE.Vector3,
+    worldNormal: THREE.Vector3,
+    hitMesh: THREE.Object3D,
+    hitUv?: THREE.Vector2
+  ): void {
+    const region = this.resolveRegion(hitMesh);
+    _localPoint.copy(worldPoint);
+    hitMesh.worldToLocal(_localPoint);
+    hitMesh.getWorldQuaternion(_invQuat).invert();
+    _localNormal.copy(worldNormal).applyQuaternion(_invQuat).normalize();
+
+    this.getPullSpringForRegion(region).applyGentlePat(_localPoint, _localNormal, 0.72);
+    _localVel.set(0.25, 0.1, -0.25);
+    this.applyFurTouch(worldPoint, _localVel, hitMesh, 0.85, hitUv);
+    this.earFlopVel += 4.5;
+    this.rumpJiggleVelY -= 1.1;
+  }
+
+  /**
    * Ruffle all fur cheerfully (e.g., Ruffle Fur button in Hug Mode).
+   * Keeps fur 100% attached to the body with tangent-only comb swirls + a happy fluff shake!
    */
   public triggerFullFurRuffle(): void {
-    const bodySpots: Array<[number, number, number]> = [
+    const torsoSpots: Array<[number, number, number]> = [
       [0, 0.16, 0.08],
-      [-0.14, 0.22, -0.04],
-      [0.14, 0.22, -0.04],
-      [0, 0.26, -0.14],
+      [-0.14, 0.12, -0.04],
+      [0.14, 0.12, -0.04],
+      [0, 0.18, -0.14],
     ];
     const headSpots: Array<[number, number, number]> = [
       [0, 0.12, 0.05],
@@ -950,23 +1230,31 @@ export class ProceduralHamster {
       [0.11, 0.04, 0.04],
       [0, 0.16, -0.06],
     ];
-    bodySpots.forEach(([x, y, z], i) => {
-      const s = this.bodyFurSprings[i];
+    torsoSpots.forEach(([x, y, z], i) => {
+      const s = this.torsoFurSprings[i];
       s.pos.set(x, y, z);
-      s.vel.set((Math.random() - 0.5) * 1.4, 0.9, (Math.random() - 0.5) * 1.4);
-      s.strength = 1.25;
+      s.vel.set((Math.random() - 0.5) * 1.3, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 1.3);
+      s.strength = 1.15;
       s.targetStrength = 0;
     });
     headSpots.forEach(([x, y, z], i) => {
       const s = this.headFurSprings[i];
       s.pos.set(x, y, z);
-      s.vel.set((Math.random() - 0.5) * 1.2, 0.8, (Math.random() - 0.5) * 1.2);
-      s.strength = 1.2;
+      s.vel.set((Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 1.1);
+      s.strength = 1.1;
       s.targetStrength = 0;
     });
-    this.bodyCombMap.ruffleAll();
+    this.torsoCombMap.ruffleAll();
+    this.bellyCombMap.ruffleAll();
     this.headCombMap.ruffleAll();
-    this.applyPetImpulse(0.25, 0.25, 1.35);
+
+    // Cheerful fluff-shake wiggle (no heavy vertical squash!)
+    this.tiltZVel += (Math.random() < 0.5 ? -1 : 1) * 4.2;
+    this.rumpJiggleVelY -= 1.4;
+    this.earFlopVel += 7.5;
+    this.happyEyeTimer = 1.9;
+    this.petGlowTimer = 1.5;
+    this.groomTimer = 0;
   }
 
   /**
@@ -982,11 +1270,12 @@ export class ProceduralHamster {
   }
 
   public applyPetImpulse(strokeDirX = 0, strokeDirZ = 0, intensity = 1): void {
-    this.squishVel -= 4.8 * intensity;
-    this.rumpJiggleVelY -= 2.4 * intensity;
-    this.tiltZVel += THREE.MathUtils.clamp(-strokeDirX * 8, -5, 5);
-    this.tiltXVel += THREE.MathUtils.clamp(strokeDirZ * 6, -4, 4);
-    this.earFlopVel += 9.5 * intensity;
+    // Gentle, joyful bounce (toned down so petting never pancakes the hamster)
+    this.squishVel -= 1.8 * intensity;
+    this.rumpJiggleVelY -= 1.5 * intensity;
+    this.tiltZVel += THREE.MathUtils.clamp(-strokeDirX * 5, -3.5, 3.5);
+    this.tiltXVel += THREE.MathUtils.clamp(strokeDirZ * 4, -3, 3);
+    this.earFlopVel += 6.5 * intensity;
     this.happyEyeTimer = 1.65;
     this.petGlowTimer = 1.2;
     this.groomTimer = 0;
@@ -1014,28 +1303,37 @@ export class ProceduralHamster {
 
   private syncFurUniforms(
     u: FurShaderUniforms,
-    pool: FurTouchSpring[],
+    pool: FurTouchSpring[] | null,
+    pullSpring: SoftBodyPullSpring | null,
     furLen: number
   ): void {
     u.uTime.value = this.phase;
     u.uFurLength.value = furLen;
     u.uGravitySway.value.copy(this.bodyInertialSway);
 
-    u.uTouchPos0.value.copy(pool[0].pos);
-    u.uTouchDisp0.value.copy(pool[0].disp);
-    u.uTouchStrength0.value = pool[0].strength;
+    if (pullSpring) {
+      u.uPullPos.value.copy(pullSpring.grabPos);
+      u.uPullDisp.value.copy(pullSpring.disp);
+      u.uPullInvR2.value = pullSpring.invRadiusSq;
+    }
 
-    u.uTouchPos1.value.copy(pool[1].pos);
-    u.uTouchDisp1.value.copy(pool[1].disp);
-    u.uTouchStrength1.value = pool[1].strength;
+    if (pool) {
+      u.uTouchPos0.value.copy(pool[0].pos);
+      u.uTouchDisp0.value.copy(pool[0].disp);
+      u.uTouchStrength0.value = pool[0].strength;
 
-    u.uTouchPos2.value.copy(pool[2].pos);
-    u.uTouchDisp2.value.copy(pool[2].disp);
-    u.uTouchStrength2.value = pool[2].strength;
+      u.uTouchPos1.value.copy(pool[1].pos);
+      u.uTouchDisp1.value.copy(pool[1].disp);
+      u.uTouchStrength1.value = pool[1].strength;
 
-    u.uTouchPos3.value.copy(pool[3].pos);
-    u.uTouchDisp3.value.copy(pool[3].disp);
-    u.uTouchStrength3.value = pool[3].strength;
+      u.uTouchPos2.value.copy(pool[2].pos);
+      u.uTouchDisp2.value.copy(pool[2].disp);
+      u.uTouchStrength2.value = pool[2].strength;
+
+      u.uTouchPos3.value.copy(pool[3].pos);
+      u.uTouchDisp3.value.copy(pool[3].disp);
+      u.uTouchStrength3.value = pool[3].strength;
+    }
   }
 
   public update(dt: number, pose: HamsterPose, moveSpeed = 0, wheelRpm = 0): void {
@@ -1123,15 +1421,22 @@ export class ProceduralHamster {
     this.bodyInertialVel.z += (kSway * (targetSwayZ - this.bodyInertialSway.z) - dSway * this.bodyInertialVel.z) * safeDt;
     this.bodyInertialSway.addScaledVector(this.bodyInertialVel, safeDt);
 
-    // Solve both fur-touch spring pools, relax UV comb maps & push uniforms
-    this.solveSpringPool(this.bodyFurSprings, safeDt);
+    // Solve all region ruffle spring pools, pull-squeeze springs, UV comb maps & push uniforms
+    this.solveSpringPool(this.torsoFurSprings, safeDt);
+    this.solveSpringPool(this.bellyFurSprings, safeDt);
     this.solveSpringPool(this.headFurSprings, safeDt);
-    this.bodyCombMap.update(safeDt);
+    this.torsoPullSpring.step(safeDt);
+    this.bellyPullSpring.step(safeDt);
+    this.headPullSpring.step(safeDt);
+    this.torsoCombMap.update(safeDt);
+    this.bellyCombMap.update(safeDt);
     this.headCombMap.update(safeDt);
 
     const furLen = 0.048 * this.furLengthMultiplier;
-    this.syncFurUniforms(this.bodyUniforms, this.bodyFurSprings, furLen);
-    this.syncFurUniforms(this.headUniforms, this.headFurSprings, furLen);
+    this.syncFurUniforms(this.torsoUniforms, this.torsoFurSprings, this.torsoPullSpring, furLen);
+    this.syncFurUniforms(this.bellyUniforms, this.bellyFurSprings, this.bellyPullSpring, furLen);
+    this.syncFurUniforms(this.headUniforms, this.headFurSprings, this.headPullSpring, furLen);
+    this.syncFurUniforms(this.accentUniforms, null, null, furLen);
 
     // --- Second-order spring-damper body, ear & plump rump jiggle solvers ---
     const kSquish = 115;
@@ -1415,8 +1720,10 @@ export class ProceduralHamster {
     this.currentCoatTex.dispose();
     this.furBumpTex.dispose();
     this.furStrandTex.dispose();
-    this.bodyCombMap.dispose();
+    this.torsoCombMap.dispose();
+    this.bellyCombMap.dispose();
     this.headCombMap.dispose();
+    this.accentCombMap.dispose();
 
     const disposedGeos = new Set<THREE.BufferGeometry>();
     const disposedMats = new Set<THREE.Material>();
