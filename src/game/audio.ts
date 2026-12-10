@@ -7,13 +7,13 @@ class CozyAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private lastChirpTime = 0;
-  private vinylTimer: ReturnType<typeof setInterval> | null = null;
-  private vinylStep = 0;
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
     if (muted) {
       this.stopVinylMusic();
+    } else if (this.musicWanted && this.gestureHooked) {
+      this.startVinylMusic();
     }
   }
 
@@ -448,74 +448,41 @@ class CozyAudioEngine {
   }
 
   /**
-   * Starts a gentle procedural lo-fi Rhodes/music-box pentatonic loop for the Vinyl Hi-Fi console.
+   * Background theme "Hamster Wheel Hop" (duskyTrellis, flowmusic.app). Loops; the
+   * Vinyl Hi-Fi toggles it. Auto-starts on the first user gesture (browser autoplay policy).
    */
+  private track: HTMLAudioElement | null = null;
+  private musicWanted = true;
+  private gestureHooked = false;
+
+  private getTrack(): HTMLAudioElement {
+    if (!this.track) {
+      const a = new Audio(`${import.meta.env.BASE_URL}audio/theme.m4a`);
+      a.loop = true;
+      a.volume = 0.35;
+      a.preload = 'auto';
+      this.track = a;
+    }
+    return this.track;
+  }
+
   public startVinylMusic(): void {
-    if (this.vinylTimer !== null || this.muted) return;
-    // Warm Cmaj9 / Fmaj7 cozy pentatonic motif (Hz)
-    const melody = [523.25, 659.25, 783.99, 659.25, 587.33, 659.25, 440.0, 523.25];
-    const bass = [130.81, 130.81, 174.61, 174.61, 146.83, 146.83, 196.0, 130.81];
-
-    const playBeat = () => {
-      const ctx = this.ensureContext();
-      if (!ctx || this.muted) {
-        this.stopVinylMusic();
-        return;
-      }
-      const now = ctx.currentTime;
-      const idx = this.vinylStep % melody.length;
-      this.vinylStep += 1;
-
-      // Soft warm chime note
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const filter = ctx.createBiquadFilter();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(melody[idx], now);
-      filter.type = 'lowpass';
-      filter.frequency.value = 1400;
-      gain.gain.setValueAtTime(0.0001, now);
-      gain.gain.linearRampToValueAtTime(0.036, now + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.52);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.55);
-
-      // Gentle bass pulse every 2nd beat
-      if (idx % 2 === 0) {
-        const bOsc = ctx.createOscillator();
-        const bGain = ctx.createGain();
-        bOsc.type = 'sine';
-        bOsc.frequency.setValueAtTime(bass[idx], now);
-        bGain.gain.setValueAtTime(0.0001, now);
-        bGain.gain.linearRampToValueAtTime(0.028, now + 0.05);
-        bGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
-        bOsc.connect(bGain);
-        bGain.connect(ctx.destination);
-        bOsc.start(now);
-        bOsc.stop(now + 0.75);
-      }
-    };
-
-    playBeat();
-    this.vinylTimer = setInterval(playBeat, 620);
+    this.musicWanted = true;
+    if (this.muted) return;
+    this.getTrack().play().catch(() => {});
   }
 
   public stopVinylMusic(): void {
-    if (this.vinylTimer !== null) {
-      clearInterval(this.vinylTimer);
-      this.vinylTimer = null;
-    }
+    this.track?.pause();
   }
 
   public isVinylPlaying(): boolean {
-    return this.vinylTimer !== null;
+    return !!this.track && !this.track.paused;
   }
 
   public toggleVinylMusic(): boolean {
-    if (this.vinylTimer !== null) {
+    if (this.isVinylPlaying()) {
+      this.musicWanted = false;
       this.stopVinylMusic();
       return false;
     }
@@ -523,6 +490,22 @@ class CozyAudioEngine {
     this.startVinylMusic();
     return true;
   }
+
+  /** Begin background music on first interaction. */
+  public autoStartOnGesture(): void {
+    if (this.gestureHooked || typeof window === 'undefined') return;
+    this.gestureHooked = true;
+    const go = () => {
+      if (this.musicWanted && !this.muted) this.startVinylMusic();
+      if (this.isVinylPlaying()) {
+        window.removeEventListener('pointerdown', go);
+        window.removeEventListener('keydown', go);
+      }
+    };
+    window.addEventListener('pointerdown', go);
+    window.addEventListener('keydown', go);
+  }
 }
 
 export const cozyAudio = new CozyAudioEngine();
+cozyAudio.autoStartOnGesture();
