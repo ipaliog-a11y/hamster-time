@@ -32,6 +32,7 @@ import {
   registerToyTap,
 } from '../game/interactions';
 import { cozyAudio } from '../game/audio';
+import { HamsterMomentSnapshot } from '../game/moments';
 import { findClearAmbulanceSpot } from '../game/sickness';
 import {
   BedOverlayState,
@@ -1023,6 +1024,30 @@ export class HamsterRoomEngine {
       this.applyHugOrbitLimits();
       this.camGoalTarget.set(0, 1.72, 0.04);
       this.camGoalPos.set(0.85, 2.1, 1.55);
+    }
+  }
+
+  /**
+   * Renders a crisp on-demand WebGL frame and returns a PNG data URL alongside
+   * the hamster's live pose/state snapshot for Photo Mode & Hamster Moments.
+   */
+  public captureSnapshot(): { dataUrl: string; snapshot: HamsterMomentSnapshot } | null {
+    if (this.disposed || !this.renderer || !this.scene || !this.camera) return null;
+    try {
+      this.renderer.render(this.scene, this.camera);
+      const dataUrl = this.renderer.domElement.toDataURL('image/png');
+      const snapshot: HamsterMomentSnapshot = {
+        pose: this.hamsterPose,
+        aiState: this.aiState,
+        isNight: this.lastNightFlag,
+        cheekPuff: this.hamster ? this.hamster.getCheekPuffLevel() : 0,
+        pancakeAmount: this.hamster ? this.hamster.getPancakeAmount() : 0,
+        isHugFeeding: this.aiState === 'hug' && this.hugTreat !== null,
+        vinylPlaying: this.vinylPlaying,
+      };
+      return { dataUrl, snapshot };
+    } catch {
+      return null;
     }
   }
 

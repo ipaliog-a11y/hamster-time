@@ -1,4 +1,5 @@
 import { STARTER_PLACED_ITEMS } from './catalog';
+import { sanitizeUnlockedMoments } from './moments';
 import { GameSaveData } from './types';
 
 const STORAGE_KEY = 'nibbles_and_nook_save_v1';
@@ -54,6 +55,7 @@ export function createDefaultSave(): GameSaveData {
     ownedFloors: ['fl_warm_oak'],
     ownedWallArt: ['art_sun_hills'],
     placedItems: STARTER_PLACED_ITEMS.map((item) => ({ ...item })),
+    unlockedMoments: [],
   };
 }
 
@@ -185,6 +187,7 @@ export function loadGameSave(): GameSaveData {
         ? Array.from(new Set(['art_sun_hills', ...parsed.ownedWallArt]))
         : fallback.ownedWallArt,
       placedItems: sanitizedPlaced,
+      unlockedMoments: sanitizeUnlockedMoments(parsed.unlockedMoments),
     };
   } catch {
     return fallback;

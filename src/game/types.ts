@@ -244,6 +244,7 @@ export interface GameSaveData {
   ownedFloors: string[];
   ownedWallArt: string[];
   placedItems: PlacedItem[];
+  unlockedMoments: string[];
 }
 
 export interface FloatingToast {

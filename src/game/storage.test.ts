@@ -107,5 +107,14 @@ describe('storage persistence & migration', () => {
     saveGameData(save);
     expect(loadGameSave().sandBathDirtiness).toBe(0);
   });
+
+  it('deduplicates and sanitizes unlockedMoments safely on load', () => {
+    installMockStorage();
+    const save = createDefaultSave();
+    save.unlockedMoments = ['liquid_pancake', 'bogus_moment', 'liquid_pancake', 'vinyl_groove'];
+    saveGameData(save);
+    expect(loadGameSave().unlockedMoments).toEqual(['liquid_pancake', 'vinyl_groove']);
+  });
 });
+
 

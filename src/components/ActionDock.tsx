@@ -1,6 +1,8 @@
 import React from 'react';
 import {
+  Aperture,
   Backpack,
+  BookOpen,
   Camera,
   ChevronDown,
   ChevronUp,
@@ -22,6 +24,8 @@ interface ActionDockProps {
   activeDrawer: 'none' | 'shop' | 'inventory' | 'settings';
   autoCare: boolean;
   totalTreats: number;
+  unlockedMomentsCount: number;
+  totalMomentsCount: number;
   cameraMode: CameraMode;
   muted: boolean;
   onEnterHug: () => void;
@@ -32,6 +36,8 @@ interface ActionDockProps {
   onToggleDecorate: () => void;
   onToggleShop: () => void;
   onToggleInventory: () => void;
+  onTakePhoto: () => void;
+  onOpenMoments: () => void;
   onToggleCamera: () => void;
   onToggleMute: () => void;
 }
@@ -43,6 +49,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   activeDrawer,
   autoCare,
   totalTreats,
+  unlockedMomentsCount,
+  totalMomentsCount,
   cameraMode,
   muted,
   onEnterHug,
@@ -53,6 +61,8 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onToggleDecorate,
   onToggleShop,
   onToggleInventory,
+  onTakePhoto,
+  onOpenMoments,
   onToggleCamera,
   onToggleMute,
 }) => {
@@ -207,7 +217,31 @@ export const ActionDock: React.FC<ActionDockProps> = ({
 
         <div className="hidden sm:block w-px h-6 bg-[#DFD5C8] mx-0.5 shrink-0" aria-hidden="true" />
 
-        {/* Camera & Audio */}
+        {/* Camera, Photo Mode, Moments & Audio */}
+        <button
+          type="button"
+          onClick={onTakePhoto}
+          aria-label="Snap hamster photo"
+          title="Snap a Polaroid photo to capture Hamster Moments"
+          className="px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E] text-[11px] sm:text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+        >
+          <Aperture className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#C4514B]" aria-hidden="true" />
+          <span className="hidden sm:inline">Photo</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenMoments}
+          aria-label="Open Hamster Moments Journal"
+          title={`Hamster Moments Journal (${unlockedMomentsCount}/${totalMomentsCount})`}
+          className="px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E] text-[11px] sm:text-xs font-semibold flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
+        >
+          <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#8C6239]" aria-hidden="true" />
+          <span className="font-mono-num text-[10px] sm:text-[11px]">
+            {unlockedMomentsCount}/{totalMomentsCount}
+          </span>
+        </button>
+
         <button
           type="button"
           onClick={onToggleCamera}

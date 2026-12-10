@@ -1317,6 +1317,10 @@ export class ProceduralHamster {
     return this.pancakeAmount;
   }
 
+  public getCheekPuffLevel(): number {
+    return Math.max(this.cheekPuffLeft, this.cheekPuffRight);
+  }
+
   private solveSpringPool(pool: FurTouchSpring[], safeDt: number): void {
     const kFur = 68;
     const dFur = 6.8;

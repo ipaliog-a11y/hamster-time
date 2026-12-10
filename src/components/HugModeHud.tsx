@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { ArrowDown, Cookie, RotateCcw, Sparkles } from 'lucide-react';
+import { Aperture, ArrowDown, Cookie, RotateCcw, Sparkles } from 'lucide-react';
 import { CATALOG_ITEMS } from '../game/catalog';
 
 interface HugModeHudProps {
@@ -7,6 +7,7 @@ interface HugModeHudProps {
   autoCare: boolean;
   inventory: Record<string, number>;
   onFeedTreat: (treatId: string) => void;
+  onTakePhoto: () => void;
   onTickle: () => void;
   onResetAngle: () => void;
   onPutDown: () => void;
@@ -17,6 +18,7 @@ export const HugModeHud: React.FC<HugModeHudProps> = ({
   autoCare,
   inventory,
   onFeedTreat,
+  onTakePhoto,
   onTickle,
   onResetAngle,
   onPutDown,
@@ -47,6 +49,16 @@ export const HugModeHud: React.FC<HugModeHudProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onTakePhoto}
+            title="Snap a close-up Polaroid photo"
+            className="px-2.5 sm:px-3 py-2 rounded-xl bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E] text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 touch-manipulation"
+          >
+            <Aperture className="w-3.5 h-3.5 text-[#C4514B]" />
+            <span>Photo</span>
+          </button>
+
           <button
             type="button"
             onClick={onTickle}

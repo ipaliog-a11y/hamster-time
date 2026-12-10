@@ -11,12 +11,23 @@ import { DoctorCareModal } from './components/DoctorCareModal';
 import { ForageMiniGameHud } from './components/ForageMiniGameHud';
 import { HugModeHud } from './components/HugModeHud';
 import { BagTab, InventoryDrawer } from './components/InventoryDrawer';
+import {
+  CapturedPhotoState,
+  MomentsJournalModal,
+  PolaroidPreviewModal,
+} from './components/MomentsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopDrawer } from './components/ShopDrawer';
 import { SideLightingControls } from './components/SideLightingControls';
 import { StatusHud } from './components/StatusHud';
 import { WheelMiniGameHud } from './components/WheelMiniGameHud';
 import { cozyAudio } from './game/audio';
+import {
+  HAMSTER_MOMENTS,
+  HAMSTER_MOMENTS_BY_ID,
+  detectActiveMoments,
+  unlockMoments,
+} from './game/moments';
 import {
   BED_DIRTY_HAPPINESS_THRESHOLD,
   CATALOG_BY_ID,
@@ -89,6 +100,9 @@ export default function App() {
   const [isSleeping, setIsSleeping] = useState(false);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('care');
   const [activeDrawer, setActiveDrawer] = useState<'none' | 'shop' | 'inventory' | 'settings'>('none');
+  const [capturedPhoto, setCapturedPhoto] = useState<CapturedPhotoState | null>(null);
+  const [momentsOpen, setMomentsOpen] = useState(false);
+  const [photoFlash, setPhotoFlash] = useState(false);
   const [inventoryInitialTab, setInventoryInitialTab] = useState<BagTab>('treats');
   const [cameraMode, setCameraMode] = useState<CameraMode>('room');
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -1793,6 +1807,47 @@ export default function App() {
               autoCare={save.autoCare}
               inventory={save.inventory}
               onFeedTreat={handleFeedTreatInHug}
+              onTakePhoto={() => {
+                const res = engineRef.current?.captureSnapshot();
+                if (!res) return;
+                cozyAudio.playCameraShutter();
+                setPhotoFlash(true);
+                window.setTimeout(() => setPhotoFlash(false), 180);
+
+                const matchedIds = detectActiveMoments(res.snapshot);
+                const matchedMoments = matchedIds
+                  .map((id) => HAMSTER_MOMENTS_BY_ID[id])
+                  .filter(Boolean);
+                const cur = saveRef.current;
+                const { nextUnlocked, newlyUnlocked, coinsEarned } = unlockMoments(
+                  cur.unlockedMoments,
+                  matchedIds,
+                  cur.autoCare
+                );
+                if (newlyUnlocked.length > 0) {
+                  setSave((prev) => ({
+                    ...prev,
+                    unlockedMoments: nextUnlocked,
+                    coins: prev.coins + coinsEarned,
+                  }));
+                  cozyAudio.playCoinChime(true);
+                  const names = newlyUnlocked.map((m) => m.title).join(', ');
+                  showToast(
+                    coinsEarned > 0
+                      ? `New Moment: ${names}! +${coinsEarned} coins`
+                      : `New Moment discovered: ${names}!`,
+                    'amber'
+                  );
+                }
+                setCapturedPhoto({
+                  dataUrl: res.dataUrl,
+                  hamsterName: cur.name,
+                  matchedMoments,
+                  newlyUnlocked,
+                  coinsEarned,
+                  capturedAtLabel: `Day ${Math.floor(cur.playtimeDays) + 1}`,
+                });
+              }}
               onTickle={() => engineRef.current?.triggerHugTickle()}
               onResetAngle={() => engineRef.current?.resetHugCamera()}
               onPutDown={handleExitHug}
@@ -1826,6 +1881,8 @@ export default function App() {
               activeDrawer={activeDrawer}
               autoCare={save.autoCare}
               totalTreats={totalTreats}
+              unlockedMomentsCount={save.unlockedMoments.length}
+              totalMomentsCount={HAMSTER_MOMENTS.length}
               cameraMode={cameraMode}
               muted={save.muted}
               onEnterHug={handleEnterHug}
@@ -1841,10 +1898,84 @@ export default function App() {
               onToggleInventory={() => {
                 setActiveDrawer((d) => (d === 'inventory' ? 'none' : 'inventory'));
               }}
+              onTakePhoto={() => {
+                const res = engineRef.current?.captureSnapshot();
+                if (!res) return;
+                cozyAudio.playCameraShutter();
+                setPhotoFlash(true);
+                window.setTimeout(() => setPhotoFlash(false), 180);
+
+                const matchedIds = detectActiveMoments(res.snapshot);
+                const matchedMoments = matchedIds
+                  .map((id) => HAMSTER_MOMENTS_BY_ID[id])
+                  .filter(Boolean);
+                const cur = saveRef.current;
+                const { nextUnlocked, newlyUnlocked, coinsEarned } = unlockMoments(
+                  cur.unlockedMoments,
+                  matchedIds,
+                  cur.autoCare
+                );
+                if (newlyUnlocked.length > 0) {
+                  setSave((prev) => ({
+                    ...prev,
+                    unlockedMoments: nextUnlocked,
+                    coins: prev.coins + coinsEarned,
+                  }));
+                  cozyAudio.playCoinChime(true);
+                  const names = newlyUnlocked.map((m) => m.title).join(', ');
+                  showToast(
+                    coinsEarned > 0
+                      ? `New Moment: ${names}! +${coinsEarned} coins`
+                      : `New Moment discovered: ${names}!`,
+                    'amber'
+                  );
+                }
+                setCapturedPhoto({
+                  dataUrl: res.dataUrl,
+                  hamsterName: cur.name,
+                  matchedMoments,
+                  newlyUnlocked,
+                  coinsEarned,
+                  capturedAtLabel: `Day ${Math.floor(cur.playtimeDays) + 1}`,
+                });
+              }}
+              onOpenMoments={() => {
+                setActiveDrawer('none');
+                setMomentsOpen(true);
+              }}
               onToggleCamera={handleToggleCamera}
               onToggleMute={() =>
                 setSave((prev) => ({ ...prev, muted: !prev.muted }))
               }
+            />
+          )}
+
+          {/* Brief Camera Shutter Flash */}
+          {photoFlash && (
+            <div
+              className="fixed inset-0 z-50 bg-white/75 pointer-events-none transition-opacity duration-150"
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Polaroid Snapshot Preview Modal */}
+          {capturedPhoto && (
+            <PolaroidPreviewModal
+              photo={capturedPhoto}
+              onClose={() => setCapturedPhoto(null)}
+              onOpenJournal={() => {
+                setCapturedPhoto(null);
+                setMomentsOpen(true);
+              }}
+            />
+          )}
+
+          {/* Hamster Moments Discovery Journal Modal */}
+          {momentsOpen && (
+            <MomentsJournalModal
+              hamsterName={save.name}
+              unlockedMoments={save.unlockedMoments}
+              onClose={() => setMomentsOpen(false)}
             />
           )}
         </>
