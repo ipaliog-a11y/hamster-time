@@ -27,11 +27,11 @@ export const WheelMiniGameHud: React.FC<WheelMiniGameHudProps> = ({
   const estimatedCoins = calculateWheelCoins(game.distanceMeters, game.sweetSpotHits, autoCare);
 
   return (
-    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(520px,94vw)] rounded-2xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_18px_44px_rgba(44,34,30,0.22)] px-5 py-4 text-[#2C221E]">
+    <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(520px,94vw)] rounded-2xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_18px_44px_rgba(44,34,30,0.22)] px-3.5 sm:px-5 py-3 sm:py-4 text-[#2C221E]">
       {!game.finished ? (
         <>
-          <div className="flex items-center justify-between gap-3">
-            <div>
+          <div className="flex items-start sm:items-center justify-between gap-3">
+            <div className="min-w-0">
               <h2 className="font-display text-base font-bold leading-tight">
                 Wheel Sprint · {hamsterName}
               </h2>
@@ -40,14 +40,14 @@ export const WheelMiniGameHud: React.FC<WheelMiniGameHudProps> = ({
                   ? `Too fast! ${hamsterName} is tumbling inside the wheel!`
                   : game.overspeedPhase === 'thrown'
                   ? `WHOA! ${hamsterName} got flung right out of the wheel!`
-                  : 'Tap Space or Sprint to keep the pace inside the green zone — avoid red!'}
+                  : 'Tap Sprint or Space to keep the pace inside the green zone — avoid red!'}
               </p>
             </div>
             <button
               type="button"
               onClick={onExit}
               aria-label="Exit Wheel Sprint"
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8]"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] shrink-0 touch-manipulation"
             >
               <X className="w-4 h-4" />
             </button>

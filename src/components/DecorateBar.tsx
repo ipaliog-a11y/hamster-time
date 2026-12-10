@@ -43,8 +43,8 @@ export const DecorateBar: React.FC<DecorateBarProps> = ({
     : undefined;
 
   return (
-    <div className="fixed bottom-[86px] left-1/2 -translate-x-1/2 z-25 pointer-events-auto max-w-[min(800px,94vw)] rounded-xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_12px_30px_rgba(44,34,30,0.18)] px-4 py-2.5 flex flex-col items-center gap-2 text-xs text-[#2C221E]">
-      <div className="flex flex-wrap items-center justify-center gap-2.5">
+    <div className="fixed bottom-[104px] sm:bottom-[80px] left-1/2 -translate-x-1/2 z-25 pointer-events-auto w-[min(860px,94vw)] sm:w-auto sm:max-w-[min(860px,94vw)] rounded-xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_12px_30px_rgba(44,34,30,0.18)] px-3 sm:px-4 py-2 sm:py-2.5 flex flex-col items-center gap-2 text-xs text-[#2C221E]">
+      <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2.5">
         {placingCat ? (
           <>
             <span className="font-semibold text-[#2C221E]">
@@ -99,7 +99,7 @@ export const DecorateBar: React.FC<DecorateBarProps> = ({
         ) : (
           <>
             <span className="font-semibold text-[#2C221E]">Decorate Room</span>
-            <span className="text-[#786353] hidden md:inline">
+            <span className="text-[#786353] hidden xl:inline">
               Click any item to move or change texture
             </span>
             <button

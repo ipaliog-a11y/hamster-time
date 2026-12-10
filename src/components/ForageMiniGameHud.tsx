@@ -31,23 +31,23 @@ export const ForageMiniGameHud: React.FC<ForageMiniGameHudProps> = ({
   const cheeksFull = game.carrying >= game.maxCarry;
 
   return (
-    <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(560px,94vw)] rounded-2xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_18px_44px_rgba(44,34,30,0.22)] px-5 py-4 text-[#2C221E]">
+    <div className="fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-30 pointer-events-auto w-[min(560px,94vw)] rounded-2xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_18px_44px_rgba(44,34,30,0.22)] px-3.5 sm:px-5 py-3 sm:py-4 text-[#2C221E]">
       {!game.finished ? (
         <>
-          <div className="flex items-center justify-between gap-3">
-            <div>
+          <div className="flex items-start sm:items-center justify-between gap-3">
+            <div className="min-w-0">
               <h2 className="font-display text-base font-bold leading-tight">
                 Seed Rush · {hamsterName}
               </h2>
               <p className="text-xs text-[#786353]">
-                Click glowing treats to stuff cheeks, then click the golden ring or Bank to stash!
+                Tap glowing treats to stuff cheeks, then tap the golden ring or Bank to stash!
               </p>
             </div>
             <button
               type="button"
               onClick={onExit}
               aria-label="Exit Seed Rush"
-              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] transition-colors"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] transition-colors shrink-0 touch-manipulation"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>

@@ -28,15 +28,15 @@ const FloatingStatBar: React.FC<FloatingBarProps> = ({
 }) => {
   const rounded = Math.round(value);
   return (
-    <div className="flex items-center gap-2 min-w-[138px] sm:min-w-[152px] px-2.5 py-1.5 rounded-full bg-[rgba(250,247,242,0.9)] border border-[#DFD5C8]/85 shadow-sm">
+    <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 sm:min-w-[152px] px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-[rgba(250,247,242,0.9)] border border-[#DFD5C8]/85 shadow-sm">
       <span className="shrink-0 flex items-center justify-center" aria-hidden="true">
         {icon}
       </span>
       <div className="flex-1 min-w-0">
-        <div className="flex items-center justify-between gap-1 text-[11px] leading-none">
+        <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] leading-none">
           <span className="font-semibold text-[#2C221E] truncate">{label}</span>
           <span
-            className={`font-mono-num font-bold ${
+            className={`font-mono-num font-bold shrink-0 ${
               urgent ? 'text-[#B53D37]' : 'text-[#4D3D33]'
             }`}
           >
@@ -75,10 +75,49 @@ export const StatusHud: React.FC<StatusHudProps> = ({
   const dayNumber = Math.floor(playtimeDays) + 1;
 
   return (
-    <>
-      {/* Floating Stat Bars Top-Left (No Enclosing Box): Hunger & Thirst on top, Happiness & Sleepiness below */}
-      <div className="fixed top-4 left-4 z-20 pointer-events-none flex flex-col gap-2">
-        <div className="flex items-center gap-3.5">
+    <div className="fixed top-2.5 sm:top-4 inset-x-2.5 sm:inset-x-4 z-20 pointer-events-none flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+      {/* Top-Right Standalone Coins + Day Counter + Settings Gear (top row on mobile, right side on sm+) */}
+      <div className="order-1 sm:order-2 flex items-center justify-between sm:justify-end gap-2 sm:gap-2.5 pointer-events-auto">
+        {autoCare ? (
+          <div className="sm:hidden text-[11px] font-semibold text-[#2F6842] px-2 py-1 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm truncate">
+            Auto Care · No coins
+          </div>
+        ) : (
+          <div className="sm:hidden" aria-hidden="true" />
+        )}
+
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div
+            className="px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm text-[11px] font-mono-num font-semibold text-[#5E4B3E] whitespace-nowrap"
+            title={`${playtimeDays.toFixed(1)} in-game days played`}
+          >
+            Day {dayNumber}
+          </div>
+
+          <div
+            className="flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-full bg-[rgba(250,247,242,0.9)] border border-[#DFD5C8] shadow-sm font-mono-num text-xs sm:text-sm font-bold text-[#8C5A16] whitespace-nowrap"
+            title="Sunflower Coins"
+            aria-label={`${coins} Sunflower Coins`}
+          >
+            <Coins className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#D49B2A]" aria-hidden="true" />
+            <span>{coins}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Open Settings"
+            title="Settings"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-[rgba(250,247,242,0.92)] hover:bg-[#FFFDF9] border border-[#DFD5C8] shadow-sm flex items-center justify-center text-[#4D3D33] transition-colors shrink-0"
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Floating Stat Bars (2x2 compact grid below top row on mobile, top-left on sm+) */}
+      <div className="order-2 sm:order-1 flex flex-col gap-1.5 sm:gap-2 w-full sm:w-auto">
+        <div className="grid grid-cols-2 gap-1.5 sm:gap-3.5">
           <FloatingStatBar
             label="Hunger"
             value={stats.hunger}
@@ -93,8 +132,6 @@ export const StatusHud: React.FC<StatusHudProps> = ({
             barColor="#4A7FA7"
             urgent={stats.thirst < 35}
           />
-        </div>
-        <div className="flex items-center gap-3.5">
           <FloatingStatBar
             label="Happiness"
             value={stats.happiness}
@@ -111,40 +148,11 @@ export const StatusHud: React.FC<StatusHudProps> = ({
           />
         </div>
         {autoCare && (
-          <div className="text-[11px] font-semibold text-[#2F6842] drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]">
+          <div className="hidden sm:block text-[11px] font-semibold text-[#2F6842] drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)]">
             Auto Care active · No coins earned
           </div>
         )}
       </div>
-
-      {/* Top-Right Standalone Coins + Day Counter + Settings Gear */}
-      <div className="fixed top-4 right-4 z-20 flex items-center gap-2.5">
-        <div
-          className="px-2.5 py-1.5 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm text-[11px] font-mono-num font-semibold text-[#5E4B3E]"
-          title={`${playtimeDays.toFixed(1)} in-game days played`}
-        >
-          Day {dayNumber}
-        </div>
-
-        <div
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[rgba(250,247,242,0.9)] border border-[#DFD5C8] shadow-sm font-mono-num text-sm font-bold text-[#8C5A16]"
-          title="Sunflower Coins"
-          aria-label={`${coins} Sunflower Coins`}
-        >
-          <Coins className="w-4 h-4 text-[#D49B2A]" aria-hidden="true" />
-          <span>{coins}</span>
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          aria-label="Open Settings"
-          title="Settings"
-          className="w-9 h-9 rounded-full bg-[rgba(250,247,242,0.92)] hover:bg-[#FFFDF9] border border-[#DFD5C8] shadow-sm flex items-center justify-center text-[#4D3D33] transition-colors"
-        >
-          <Settings className="w-4 h-4" aria-hidden="true" />
-        </button>
-      </div>
-    </>
+    </div>
   );
 };

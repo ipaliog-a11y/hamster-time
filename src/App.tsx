@@ -1444,7 +1444,7 @@ export default function App() {
           )}
 
           {/* Side Icon-Only Window Sky Light Button + Ceiling Light Switch underneath */}
-          {interactionMode !== 'hug' && !wheelGame.active && (
+          {interactionMode !== 'hug' && !wheelGame.active && activeDrawer === 'none' && (
             <SideLightingControls
               timeMode={save.timeMode}
               ceilingLightOn={save.lighting.ceilingLightOn}
@@ -1458,7 +1458,7 @@ export default function App() {
             <div
               key={toast.id}
               role="status"
-              className="fixed top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-none px-4 py-2 rounded-xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_8px_22px_rgba(44,34,30,0.14)] text-xs font-semibold text-[#2C221E] whitespace-nowrap"
+              className="fixed top-[122px] sm:top-4 left-1/2 -translate-x-1/2 z-30 pointer-events-none max-w-[min(310px,92vw)] xl:max-w-[460px] px-3.5 sm:px-4 py-2 rounded-xl bg-[rgba(250,247,242,0.96)] border border-[#DFD5C8] shadow-[0_8px_22px_rgba(44,34,30,0.14)] text-xs font-semibold text-[#2C221E] text-center leading-snug"
             >
               {toast.text}
             </div>

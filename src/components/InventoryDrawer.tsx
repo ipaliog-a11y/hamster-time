@@ -128,13 +128,13 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
     <div
       ref={dialogRef}
       tabIndex={-1}
-      className="fixed bottom-[88px] left-1/2 -translate-x-1/2 z-30 w-[min(780px,94vw)] max-h-[58vh] flex flex-col rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#DFD5C8] shadow-[0_20px_50px_rgba(44,34,30,0.22)] text-[#2C221E] overflow-hidden focus:outline-none"
+      className="fixed bottom-[104px] sm:bottom-[80px] left-1/2 -translate-x-1/2 z-30 w-[min(780px,94vw)] max-h-[calc(100dvh-230px)] sm:max-h-[58vh] flex flex-col rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#DFD5C8] shadow-[0_20px_50px_rgba(44,34,30,0.22)] text-[#2C221E] overflow-hidden focus:outline-none"
       role="dialog"
       aria-label="Room Inventory"
     >
-      <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-[#E7DDD0]">
-        <div>
-          <h2 className="font-display text-lg font-bold leading-tight">Your Inventory</h2>
+      <div className="flex items-center justify-between gap-3 sm:gap-4 px-4 sm:px-5 py-3 sm:py-3.5 border-b border-[#E7DDD0]">
+        <div className="min-w-0">
+          <h2 className="font-display text-base sm:text-lg font-bold leading-tight">Your Inventory</h2>
           <p className="text-xs text-[#786353]">
             Toss treats, place carpets &amp; furniture, or switch floors, wallpapers &amp; wall art
           </p>
@@ -143,7 +143,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           type="button"
           onClick={onClose}
           aria-label="Close Inventory"
-          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] transition-colors"
+          className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6A5648] hover:bg-[#EDE4D8] transition-colors shrink-0"
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -152,14 +152,14 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
       <div
         role="tablist"
         aria-label="Inventory categories"
-        className="px-5 pt-3 pb-2 flex items-center gap-1.5 overflow-x-auto"
+        className="px-4 sm:px-5 pt-2.5 sm:pt-3 pb-2 flex flex-wrap items-center gap-1.5 shrink-0"
       >
         <button
           type="button"
           role="tab"
           aria-selected={tab === 'treats'}
           onClick={() => setTab('treats')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'treats'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
@@ -172,7 +172,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           role="tab"
           aria-selected={tab === 'decor'}
           onClick={() => setTab('decor')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'decor'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
@@ -185,7 +185,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           role="tab"
           aria-selected={tab === 'floors'}
           onClick={() => setTab('floors')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'floors'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
@@ -198,7 +198,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           role="tab"
           aria-selected={tab === 'wallpapers'}
           onClick={() => setTab('wallpapers')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'wallpapers'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
@@ -211,7 +211,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           role="tab"
           aria-selected={tab === 'wall_art'}
           onClick={() => setTab('wall_art')}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
             tab === 'wall_art'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
@@ -221,7 +221,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
         </button>
       </div>
 
-      <div role="tabpanel" className="p-5 pt-2 overflow-y-auto cozy-scroll">
+      <div role="tabpanel" className="p-4 sm:p-5 pt-2 overflow-y-auto cozy-scroll">
         {tab === 'treats' && (
           <>
             {ownedTreats.length === 0 ? (
