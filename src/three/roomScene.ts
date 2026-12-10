@@ -1,3 +1,4 @@
+import { findPath, PathPoint } from '../game/pathfinding';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -4950,10 +4951,72 @@ export class HamsterRoomEngine {
       }
     }
 
+    // Abort a climb if the current activity stopped steering mid-scramble
+    if (this.climbBox && !this.steeredThisFrame) {
+      this.climbBox = null;
+      this.hamsterPos.y = 0;
+    }
+    this.steeredThisFrame = false;
     this.hamster.root.position.copy(this.hamsterPos);
     this.hamster.root.rotation.y = this.hamsterYaw;
     const wheelRpm = this.aiState === 'auto_wheel' ? 0.65 : 0;
     this.hamster.update(dt, this.hamsterPose, moveSpeed, wheelRpm);
+  }
+
+  private navPath: PathPoint[] = [];
+  private navReachable = true;
+  private navBlocker: WorldAabb | null = null;
+  private navKey = '';
+  private navAge = 0;
+  private navAabbs: WorldAabb[] | null = null;
+  private climbBox: WorldAabb | null = null;
+  private steeredThisFrame = false;
+
+  /** Tallest prop the hamster can scramble over when completely walled in. */
+  private static readonly MAX_CLIMB_HEIGHT = 1.0;
+
+  private refreshNavPath(ignoreInstanceId: string | null, force = false): void {
+    const key = `${this.aiTarget.x.toFixed(1)},${this.aiTarget.z.toFixed(1)},${ignoreInstanceId ?? ''}`;
+    if (
+      !force &&
+      key === this.navKey &&
+      this.navAabbs === this.propAabbs &&
+      this.navAge < 1.5
+    ) {
+      return;
+    }
+    const res = findPath(
+      { x: this.hamsterPos.x, z: this.hamsterPos.z },
+      { x: this.aiTarget.x, z: this.aiTarget.z },
+      this.propAabbs,
+      { radius: GAME_HITBOX_SPECS.hamsterRadius + 0.02, ignoreInstanceId }
+    );
+    this.navKey = key;
+    this.navAabbs = this.propAabbs;
+    this.navAge = 0;
+    this.navPath = res.points;
+    this.navReachable = res.reachable;
+    this.navBlocker = res.blocker;
+  }
+
+  /** Picks the low solid prop to scramble over when no walkable route exists. */
+  private pickClimbBox(ignoreInstanceId: string | null): WorldAabb | null {
+    let box = this.navBlocker;
+    if (!box || box.maxY > HamsterRoomEngine.MAX_CLIMB_HEIGHT) {
+      // Fall back to the nearest climbable solid prop toward the target
+      let best = Infinity;
+      box = null;
+      for (const b of this.propAabbs) {
+        if (!b.solid || b.instanceId === ignoreInstanceId) continue;
+        if (b.maxY > HamsterRoomEngine.MAX_CLIMB_HEIGHT) continue;
+        const d = Math.hypot(b.centerX - this.hamsterPos.x, b.centerZ - this.hamsterPos.z);
+        if (d < best) {
+          best = d;
+          box = b;
+        }
+      }
+    }
+    return box;
   }
 
   private steerTowardTarget(
@@ -4961,10 +5024,63 @@ export class HamsterRoomEngine {
     speed: number,
     ignoreInstanceId: string | null = null
   ): boolean {
+    this.steeredThisFrame = true;
+    this.navAge += dt;
     _v2.subVectors(this.aiTarget, this.hamsterPos);
     _v2.y = 0;
     const dist = _v2.length();
-    if (dist < 0.14) return true;
+    const radius = GAME_HITBOX_SPECS.hamsterRadius;
+
+    // ---- Active climb: walk straight over the chosen prop ----
+    let climbing = this.climbBox;
+    if (climbing) {
+      const pad = radius + 0.06;
+      const inside =
+        this.hamsterPos.x > climbing.minX - pad &&
+        this.hamsterPos.x < climbing.maxX + pad &&
+        this.hamsterPos.z > climbing.minZ - pad &&
+        this.hamsterPos.z < climbing.maxZ + pad;
+      const goalY = inside ? climbing.maxY : 0;
+      this.hamsterPos.y += (goalY - this.hamsterPos.y) * (1 - Math.exp(-10 * dt));
+      if (!inside && this.hamsterPos.y < 0.03) {
+        this.hamsterPos.y = 0;
+        this.climbBox = null;
+        climbing = null;
+        this.refreshNavPath(ignoreInstanceId, true);
+      }
+    }
+
+    if (dist < 0.14 && !climbing) return true;
+
+    if (!climbing) {
+      this.refreshNavPath(ignoreInstanceId);
+      if (!this.navReachable) {
+        const box = this.pickClimbBox(ignoreInstanceId);
+        if (box && box.maxY <= HamsterRoomEngine.MAX_CLIMB_HEIGHT) {
+          this.climbBox = box;
+          climbing = box;
+        }
+      }
+    }
+
+    // Choose where to head: the next waypoint, or straight at the target while climbing.
+    let hx = this.aiTarget.x;
+    let hz = this.aiTarget.z;
+    if (!climbing && this.navReachable) {
+      while (
+        this.navPath.length > 1 &&
+        Math.hypot(this.navPath[0].x - this.hamsterPos.x, this.navPath[0].z - this.hamsterPos.z) < 0.16
+      ) {
+        this.navPath.shift();
+      }
+      if (this.navPath.length > 0) {
+        hx = this.navPath[0].x;
+        hz = this.navPath[0].z;
+      }
+    }
+    _v2.set(hx - this.hamsterPos.x, 0, hz - this.hamsterPos.z);
+    const legDist = _v2.length();
+    if (legDist < 1e-4) return dist < 0.14;
 
     const desiredYaw = Math.atan2(_v2.x, _v2.z);
     let deltaYaw = desiredYaw - this.hamsterYaw;
@@ -4972,22 +5088,21 @@ export class HamsterRoomEngine {
     while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
     this.hamsterYaw += deltaYaw * (1 - Math.exp(-9 * dt));
 
-    const step = Math.min(dist, speed * dt);
+    const step = Math.min(legDist, speed * (climbing ? 0.7 : 1) * dt);
     _v3.copy(this.hamsterPos).addScaledVector(_v2.normalize(), step);
 
-    // Resolve floor movement against all solid prop hitboxes (sliding smoothly around obstacles)
-    const resolved = resolveCircleVsAabbs(
-      _v3.x,
-      _v3.z,
-      GAME_HITBOX_SPECS.hamsterRadius,
-      this.propAabbs,
-      { ignoreInstanceId }
-    );
+    // Resolve floor movement against solid prop hitboxes (the climbed prop is passable)
+    const colliders = climbing
+      ? this.propAabbs.filter((b) => b.instanceId !== climbing!.instanceId)
+      : this.propAabbs;
+    const resolved = resolveCircleVsAabbs(_v3.x, _v3.z, radius, colliders, { ignoreInstanceId });
     _v3.x = resolved.x;
     _v3.z = resolved.z;
 
     this.clampToRoom(_v3);
+    const y = this.hamsterPos.y;
     this.hamsterPos.copy(_v3);
+    this.hamsterPos.y = y;
     return false;
   }
 
