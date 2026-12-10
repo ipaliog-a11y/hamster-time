@@ -1385,17 +1385,18 @@ export class ProceduralHamster {
       }
     }
 
-    // --- Contact shadow fades out in Hug Mode and shrinks subtly during happy hops ---
+    // --- Contact shadow fades out in Hug Mode (including while hand-feeding lifted) and shrinks subtly during happy hops ---
+    const isLiftedInHug = pose === 'hug' || this.root.position.y > 0.75;
     const shadowMat = this.shadowPlane.material as THREE.MeshBasicMaterial;
     const hopShadowFactor = THREE.MathUtils.clamp(1 - this.hopY * 2.2, 0.45, 1);
-    const targetShadowOp = pose === 'hug' ? 0.0 : 0.48 * hopShadowFactor;
+    const targetShadowOp = isLiftedInHug ? 0.0 : 0.48 * hopShadowFactor;
     shadowMat.opacity = THREE.MathUtils.damp(shadowMat.opacity, targetShadowOp, 9, safeDt);
     this.shadowPlane.scale.setScalar(0.84 + 0.16 * hopShadowFactor);
 
     // Slightly fluffier plush fur length when inspecting close-up in Hug Mode
     this.furLengthMultiplier = THREE.MathUtils.damp(
       this.furLengthMultiplier,
-      pose === 'hug' ? 1.32 : 1.0,
+      isLiftedInHug ? 1.32 : 1.0,
       6,
       safeDt
     );

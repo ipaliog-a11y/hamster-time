@@ -9,6 +9,7 @@ import {
   HeartHandshake,
   ShoppingBag,
   Sparkles,
+  Sprout,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -25,6 +26,7 @@ interface ActionDockProps {
   muted: boolean;
   onEnterHug: () => void;
   onQuickTreat: () => void;
+  onScatterFeed: () => void;
   onStartForageGame: () => void;
   onToggleAutoCare: () => void;
   onToggleDecorate: () => void;
@@ -45,6 +47,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   muted,
   onEnterHug,
   onQuickTreat,
+  onScatterFeed,
   onStartForageGame,
   onToggleAutoCare,
   onToggleDecorate,
@@ -106,6 +109,25 @@ export const ActionDock: React.FC<ActionDockProps> = ({
           <Cookie className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
           <span>Treat</span>
           <span className="font-mono-num text-[10px] sm:text-[11px] opacity-90">({totalTreats})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onScatterFeed}
+          aria-disabled={totalTreats <= 0}
+          title={
+            totalTreats > 0
+              ? 'Sprinkle 4–5 treat morsels across the floor for a scent hunt'
+              : 'Out of treats — visit the Shop to stock up!'
+          }
+          className={`px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+            totalTreats > 0
+              ? 'bg-[#6F8F5B] hover:bg-[#5B7849] text-white'
+              : 'bg-[#E8E1D6] text-[#8E7D6E] cursor-not-allowed'
+          }`}
+        >
+          <Sprout className="w-4 h-4" aria-hidden="true" />
+          <span>Scatter</span>
         </button>
 
         <button

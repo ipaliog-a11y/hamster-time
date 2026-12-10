@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'bun:test';
-import { CATALOG_ITEMS } from './catalog';
+import { CATALOG_ITEMS, GRID_SIZE } from './catalog';
+import { computeWorldAabb, isPointInsideAnyAabb } from './hitboxes';
 import {
+  POPCORN_HOP_RADIUS,
+  POPCORN_MIN_HAPPINESS,
   SLEEP_PETS_TO_WAKE,
   TOY_TAPS_TO_PLAY,
+  decideFloorTapReaction,
+  isFloorCallInterruptibleState,
   isToyRole,
+  pickScatterSpots,
   registerSleepPet,
   registerToyTap,
 } from './interactions';
@@ -46,6 +52,72 @@ describe('toy tapping rules', () => {
 
     for (const nonToyRole of ['bed', 'water', 'food', 'lamp', 'decor', undefined]) {
       expect(isToyRole(nonToyRole)).toBe(false);
+    }
+  });
+});
+
+describe('Phase 4 floor tap call & popcorn hop rules', () => {
+  it('triggers popcorn_hop when tapped close (< 0.85u) while happy (>= 60)', () => {
+    expect(POPCORN_HOP_RADIUS).toBe(0.85);
+    expect(POPCORN_MIN_HAPPINESS).toBe(60);
+
+    expect(decideFloorTapReaction(0.3, 0.2, 0.0, 0.0, 75, 'idle')).toBe('popcorn_hop');
+    expect(decideFloorTapReaction(0.5, 0.0, 0.0, 0.0, 60, 'grooving')).toBe('popcorn_hop');
+  });
+
+  it('calls hamster to spot when tapped farther away or when happiness is below threshold', () => {
+    expect(decideFloorTapReaction(1.5, 0.0, 0.0, 0.0, 90, 'idle')).toBe('call_to_spot');
+    expect(decideFloorTapReaction(0.2, 0.1, 0.0, 0.0, 45, 'wander')).toBe('call_to_spot');
+    expect(decideFloorTapReaction(1.2, -1.0, 0.0, 0.0, 80, 'pancake_lounge')).toBe('call_to_spot');
+  });
+
+  it('ignores floor taps during sleeping, eating, hug, or mini-game states', () => {
+    for (const busyState of ['sleeping', 'eating', 'hug', 'wheel_game', 'forage_game', 'scent_hunting', 'sick']) {
+      expect(isFloorCallInterruptibleState(busyState)).toBe(false);
+      expect(decideFloorTapReaction(0.2, 0.2, 0.0, 0.0, 95, busyState)).toBe('ignore');
+    }
+  });
+});
+
+describe('Phase 4 scatter-feed spot picker', () => {
+  it('picks walkable spots inside room bounds that avoid solid prop AABBs while allowing rugs', () => {
+    const solidBed = computeWorldAabb({
+      instanceId: 'bed_1',
+      itemId: 'hideout_bed',
+      gridX: 0,
+      gridZ: 0,
+      rotation: 0,
+    });
+    const solidWheel = computeWorldAabb({
+      instanceId: 'wheel_1',
+      itemId: 'cedar_wheel',
+      gridX: 4,
+      gridZ: 0,
+      rotation: 0,
+    });
+    const walkableRug = computeWorldAabb({
+      instanceId: 'rug_1',
+      itemId: 'woven_rug',
+      gridX: 2,
+      gridZ: 2,
+      rotation: 0,
+    });
+
+    let seed = 42;
+    const deterministicRng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    const aabbs = [solidBed, solidWheel, walkableRug];
+    const spots = pickScatterSpots(5, GRID_SIZE / 2, aabbs, deterministicRng);
+    expect(spots.length).toBe(5);
+
+    const limit = GRID_SIZE / 2 - 0.5;
+    for (const s of spots) {
+      expect(Math.abs(s.x)).toBeLessThanOrEqual(limit);
+      expect(Math.abs(s.z)).toBeLessThanOrEqual(limit);
+      expect(isPointInsideAnyAabb(s.x, s.z, 0.1, aabbs)).toBe(false);
     }
   });
 });

@@ -340,6 +340,31 @@ export default function App() {
             'sage'
           );
         },
+        onScatterComplete: (treatId) => {
+          const isAuto = saveRef.current.autoCare;
+          const item = CATALOG_BY_ID[treatId];
+          const hungerBoost = (item?.hungerBoost ?? 18) + 6;
+          const joyBoost = (item?.happinessBoost ?? 10) + 8;
+          const thirstBoost = item?.thirstBoost ?? 0;
+          const coinsGain = isAuto ? 0 : 5;
+          setSave((prev) => ({
+            ...prev,
+            coins: prev.coins + coinsGain,
+            stats: {
+              ...prev.stats,
+              hunger: Math.min(100, prev.stats.hunger + hungerBoost),
+              happiness: Math.min(100, prev.stats.happiness + joyBoost),
+              thirst: Math.min(100, prev.stats.thirst + thirstBoost),
+            },
+          }));
+          if (coinsGain > 0) cozyAudio.playCoinChime(false);
+          showToast(
+            coinsGain > 0
+              ? `${saveRef.current.name} sniffed out every ${item?.name ?? 'treat'} morsel! +${coinsGain} coins`
+              : `${saveRef.current.name} sniffed out every ${item?.name ?? 'treat'} morsel!`,
+            'sage'
+          );
+        },
         onBowlSnackEaten: () => {
           setSave((prev) => ({
             ...prev,
@@ -1131,6 +1156,50 @@ export default function App() {
     handleFeedTreat(ownedTreat.id);
   }, [handleFeedTreat, showToast]);
 
+  const handleFeedTreatInHug = useCallback(
+    (treatId: string) => {
+      if ((saveRef.current.inventory[treatId] ?? 0) <= 0) {
+        showToast('Out of that treat — visit the Shop to stock up!', 'berry');
+        return;
+      }
+      const started = engineRef.current?.feedTreatInHug(treatId);
+      if (!started) return;
+      setSave((prev) => ({
+        ...prev,
+        inventory: {
+          ...prev.inventory,
+          [treatId]: Math.max(0, (prev.inventory[treatId] ?? 0) - 1),
+        },
+      }));
+    },
+    [showToast]
+  );
+
+  const handleScatterFeed = useCallback(() => {
+    const ownedTreat = CATALOG_ITEMS.find(
+      (i) => i.category === 'treat' && (saveRef.current.inventory[i.id] ?? 0) > 0
+    );
+    if (!ownedTreat) {
+      setActiveDrawer('shop');
+      showToast('No treats left to scatter — pick up free treats in the Shop!', 'amber');
+      return;
+    }
+    const started = engineRef.current?.scatterFeed(ownedTreat.id);
+    if (!started) {
+      showToast(`${saveRef.current.name} is already sniffing out scattered morsels!`, 'amber');
+      return;
+    }
+    setActiveDrawer('none');
+    setSave((prev) => ({
+      ...prev,
+      inventory: {
+        ...prev.inventory,
+        [ownedTreat.id]: Math.max(0, (prev.inventory[ownedTreat.id] ?? 0) - 1),
+      },
+    }));
+    showToast(`Scattered ${ownedTreat.name} morsels for a scent hunt!`, 'sage');
+  }, [showToast]);
+
   const handleBuyItem = useCallback(
     (item: CatalogItem) => {
       if (saveRef.current.coins < item.price) return;
@@ -1724,6 +1793,8 @@ export default function App() {
             <HugModeHud
               hamsterName={save.name}
               autoCare={save.autoCare}
+              inventory={save.inventory}
+              onFeedTreat={handleFeedTreatInHug}
               onTickle={() => engineRef.current?.triggerHugTickle()}
               onResetAngle={() => engineRef.current?.resetHugCamera()}
               onPutDown={handleExitHug}
@@ -1761,6 +1832,7 @@ export default function App() {
               muted={save.muted}
               onEnterHug={handleEnterHug}
               onQuickTreat={handleQuickTreat}
+              onScatterFeed={handleScatterFeed}
               onStartForageGame={startForageGame}
               onToggleAutoCare={handleToggleAutoCare}
               onToggleDecorate={handleToggleDecorate}
