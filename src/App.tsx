@@ -16,6 +16,7 @@ import {
   MomentsJournalModal,
   PolaroidPreviewModal,
 } from './components/MomentsModal';
+import { RoomTravelModal } from './components/RoomTravelModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopDrawer } from './components/ShopDrawer';
 import { SideLightingControls } from './components/SideLightingControls';
@@ -41,6 +42,7 @@ import {
   getItemVariant,
   pruneExpiredFloorFood,
 } from './game/catalog';
+import { ROOM_SPECS, advanceRoomProgress, travelToRoom } from './game/rooms';
 import {
   advanceNeglectDays,
   applyDoctorRecovery,
@@ -62,6 +64,7 @@ import {
   InteractionMode,
   PlacedItem,
   QualityTier,
+  RoomId,
   SandBathOverlayState,
   TimeMode,
   WaterTankOverlayState,
@@ -103,10 +106,13 @@ export default function App() {
   const [save, setSave] = useState<GameSaveData>(() => loadGameSave());
   const [isSleeping, setIsSleeping] = useState(false);
   const [interactionMode, setInteractionMode] = useState<InteractionMode>('care');
-  const [activeDrawer, setActiveDrawer] = useState<'none' | 'shop' | 'inventory' | 'settings'>('none');
+  const [activeDrawer, setActiveDrawer] = useState<
+    'none' | 'shop' | 'inventory' | 'settings' | 'rooms'
+  >('none');
   const [capturedPhoto, setCapturedPhoto] = useState<CapturedPhotoState | null>(null);
   const [momentsOpen, setMomentsOpen] = useState(false);
   const [photoFlash, setPhotoFlash] = useState(false);
+  const [justUnlockedRoom, setJustUnlockedRoom] = useState<RoomId | null>(null);
   const [inventoryInitialTab, setInventoryInitialTab] = useState<BagTab>('treats');
   const [cameraMode, setCameraMode] = useState<CameraMode>('room');
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -219,6 +225,10 @@ export default function App() {
     save.ownedFloors,
     save.ownedWallArt,
     save.placedItems,
+    save.currentRoom,
+    save.unlockedRooms,
+    save.daysInNewestRoom,
+    save.roomLayouts,
   ]);
 
   // Throttle passive 500ms stat ticks to at most once every 5s, plus flush on page hide/unload
@@ -754,7 +764,8 @@ export default function App() {
       },
       initial.activeFloor,
       initial.activeWallArt,
-      initial.graphicsQuality
+      initial.graphicsQuality,
+      initial.currentRoom
     );
 
     engine.setTimeMode(initial.timeMode);
@@ -776,6 +787,15 @@ export default function App() {
   }, [showToast]);
 
   // Sync state slices into isolated Three.js engine
+  useEffect(() => {
+    engineRef.current?.setRoom(
+      save.currentRoom,
+      save.activeWallpaper,
+      save.activeFloor,
+      save.activeWallArt
+    );
+  }, [save.currentRoom]);
+
   useEffect(() => {
     engineRef.current?.setBreed(save.breed);
   }, [save.breed]);
@@ -915,9 +935,21 @@ export default function App() {
           dayDelta
         );
 
+        const roomProg = advanceRoomProgress(prev, dayDelta);
+        if (roomProg.justUnlocked) {
+          const unlockedSpec = ROOM_SPECS[roomProg.justUnlocked];
+          window.setTimeout(() => {
+            cozyAudio.playCoinChime(true);
+            setJustUnlockedRoom(roomProg.justUnlocked);
+            showToast(`${unlockedSpec.emoji} ${unlockedSpec.name} unlocked!`, 'sage');
+          }, 0);
+        }
+
         const updated: GameSaveData = {
           ...prev,
           playtimeDays: nextPlaytimeDays,
+          unlockedRooms: roomProg.unlockedRooms,
+          daysInNewestRoom: roomProg.daysInNewestRoom,
           bedDirtiness: nextBedDirtiness,
           ignoredFloorFood: nextIgnored,
           neglectZeroDays: nextNeglect,
@@ -933,7 +965,25 @@ export default function App() {
       });
     }, 500);
     return () => window.clearInterval(interval);
-  }, [save.adopted, isSleeping, wheelGame.active, wheelGame.finished]);
+  }, [save.adopted, isSleeping, wheelGame.active, wheelGame.finished, showToast]);
+
+  const handleTravelRoom = useCallback(
+    (target: RoomId) => {
+      if (interactionMode === 'decorate') {
+        setInteractionMode('care');
+        setPlacingItemId(null);
+        setPlacingVariantId(undefined);
+        setSelectedPlaced(null);
+      }
+      setSave((prev) => travelToRoom(prev, target));
+      setActiveDrawer('none');
+      setJustUnlockedRoom(null);
+      const spec = ROOM_SPECS[target];
+      cozyAudio.playWoodTap(1.2);
+      showToast(`Arrived in ${spec.emoji} ${spec.name}!`, 'sage');
+    },
+    [interactionMode, showToast]
+  );
 
   // Wake automatically once completely rested
   useEffect(() => {
@@ -1611,12 +1661,41 @@ export default function App() {
             isSleeping={isSleeping}
             autoCare={save.autoCare}
             playtimeDays={save.playtimeDays}
+            currentRoom={save.currentRoom}
+            unlockedRooms={save.unlockedRooms}
+            daysInNewestRoom={save.daysInNewestRoom}
             neglectZeroDays={save.sicknessPhase === 'none' ? save.neglectZeroDays : undefined}
             onOpenSettings={() => {
               if (save.sicknessPhase !== 'none') return;
               setActiveDrawer((d) => (d === 'settings' ? 'none' : 'settings'));
             }}
+            onOpenRooms={() => {
+              if (save.sicknessPhase !== 'none') return;
+              setActiveDrawer((d) => (d === 'rooms' ? 'none' : 'rooms'));
+            }}
           />
+
+          {justUnlockedRoom && save.sicknessPhase === 'none' && (
+            <div className="fixed top-16 sm:top-[68px] left-1/2 -translate-x-1/2 z-30 px-4 py-2.5 rounded-2xl bg-[rgba(250,247,242,0.97)] border border-[#B9D5BF] shadow-[0_14px_36px_rgba(44,34,30,0.2)] flex items-center gap-3 text-xs text-[#2C221E]">
+              <span className="font-semibold">
+                {ROOM_SPECS[justUnlockedRoom].emoji} {ROOM_SPECS[justUnlockedRoom].name} unlocked! Go there now?
+              </span>
+              <button
+                type="button"
+                onClick={() => handleTravelRoom(justUnlockedRoom)}
+                className="px-3 py-1 rounded-lg bg-[#4A7C59] hover:bg-[#3C6849] text-white font-semibold transition-colors whitespace-nowrap"
+              >
+                Go Now
+              </button>
+              <button
+                type="button"
+                onClick={() => setJustUnlockedRoom(null)}
+                className="px-2 py-1 rounded-lg text-[#6A5648] hover:bg-[#EDE4D8] font-semibold transition-colors"
+              >
+                Later
+              </button>
+            </div>
+          )}
 
           {/* Floating Water Tank Capacity Droplet % Indicator right beside the 3D tank */}
           {save.sicknessPhase === 'none' && waterOverlay.visible && (
@@ -1831,6 +1910,17 @@ export default function App() {
             />
           )}
 
+          {/* Room Travel Modal */}
+          {save.sicknessPhase === 'none' && activeDrawer === 'rooms' && (
+            <RoomTravelModal
+              currentRoom={save.currentRoom}
+              unlockedRooms={save.unlockedRooms}
+              daysInNewestRoom={save.daysInNewestRoom}
+              onTravel={handleTravelRoom}
+              onClose={() => setActiveDrawer('none')}
+            />
+          )}
+
           {/* Shop Drawer */}
           {save.sicknessPhase === 'none' && activeDrawer === 'shop' && (
             <ShopDrawer
@@ -1839,6 +1929,7 @@ export default function App() {
               ownedWallpapers={save.ownedWallpapers}
               ownedFloors={save.ownedFloors}
               ownedWallArt={save.ownedWallArt}
+              unlockedRooms={save.unlockedRooms}
               onBuyItem={handleBuyItem}
               onClose={() => setActiveDrawer('none')}
             />
@@ -1855,6 +1946,7 @@ export default function App() {
               activeFloor={save.activeFloor}
               ownedWallArt={save.ownedWallArt}
               activeWallArt={save.activeWallArt}
+              isOutdoorRoom={ROOM_SPECS[save.currentRoom].outdoor}
               onFeedTreat={handleFeedTreat}
               onPlaceItem={handlePlaceFromInventory}
               onSelectWallpaper={(wpId) => {
@@ -2022,6 +2114,9 @@ export default function App() {
               onOpenMoments={() => {
                 setActiveDrawer('none');
                 setMomentsOpen(true);
+              }}
+              onToggleRooms={() => {
+                setActiveDrawer((d) => (d === 'rooms' ? 'none' : 'rooms'));
               }}
               onToggleCamera={handleToggleCamera}
               onToggleMute={() =>

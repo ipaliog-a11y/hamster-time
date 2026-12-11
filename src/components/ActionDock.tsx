@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronUp,
   Cookie,
+  DoorOpen,
   Grid2x2,
   HeartHandshake,
   ShoppingBag,
@@ -21,7 +22,7 @@ interface ActionDockProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   interactionMode: InteractionMode;
-  activeDrawer: 'none' | 'shop' | 'inventory' | 'settings';
+  activeDrawer: 'none' | 'shop' | 'inventory' | 'settings' | 'rooms';
   autoCare: boolean;
   totalTreats: number;
   unlockedMomentsCount: number;
@@ -38,6 +39,7 @@ interface ActionDockProps {
   onToggleInventory: () => void;
   onTakePhoto: () => void;
   onOpenMoments: () => void;
+  onToggleRooms: () => void;
   onToggleCamera: () => void;
   onToggleMute: () => void;
 }
@@ -63,6 +65,7 @@ export const ActionDock: React.FC<ActionDockProps> = ({
   onToggleInventory,
   onTakePhoto,
   onOpenMoments,
+  onToggleRooms,
   onToggleCamera,
   onToggleMute,
 }) => {
@@ -213,6 +216,21 @@ export const ActionDock: React.FC<ActionDockProps> = ({
         >
           <Backpack className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#6B5749]" aria-hidden="true" />
           <span>Bag</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleRooms}
+          aria-expanded={activeDrawer === 'rooms'}
+          title="View room unlock progress and travel between rooms"
+          className={`px-2 sm:px-2.5 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-xs font-semibold flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+            activeDrawer === 'rooms'
+              ? 'bg-[#2C221E] text-[#FAF7F2]'
+              : 'bg-[#EFE8DC] hover:bg-[#E5DBCB] text-[#2C221E]'
+          }`}
+        >
+          <DoorOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#4A7C59]" aria-hidden="true" />
+          <span>Rooms</span>
         </button>
 
         <div className="hidden sm:block w-px h-6 bg-[#DFD5C8] mx-0.5 shrink-0" aria-hidden="true" />

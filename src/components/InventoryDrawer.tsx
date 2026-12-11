@@ -15,6 +15,7 @@ interface InventoryDrawerProps {
   activeFloor: string;
   ownedWallArt: string[];
   activeWallArt: string;
+  isOutdoorRoom?: boolean;
   onFeedTreat: (treatId: string) => void;
   onPlaceItem: (itemId: string) => void;
   onSelectWallpaper: (wallpaperId: string) => void;
@@ -33,6 +34,7 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
   activeFloor,
   ownedWallArt,
   activeWallArt,
+  isOutdoorRoom = false,
   onFeedTreat,
   onPlaceItem,
   onSelectWallpaper,
@@ -197,9 +199,13 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           type="button"
           role="tab"
           aria-selected={tab === 'wallpapers'}
+          disabled={isOutdoorRoom}
+          title={isOutdoorRoom ? 'Outdoor Playground has open sky instead of walls' : undefined}
           onClick={() => setTab('wallpapers')}
           className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            tab === 'wallpapers'
+            isOutdoorRoom
+              ? 'bg-[#EFE8DC]/60 text-[#A59586] cursor-not-allowed'
+              : tab === 'wallpapers'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
           }`}
@@ -210,9 +216,13 @@ export const InventoryDrawer: React.FC<InventoryDrawerProps> = ({
           type="button"
           role="tab"
           aria-selected={tab === 'wall_art'}
+          disabled={isOutdoorRoom}
+          title={isOutdoorRoom ? 'Outdoor Playground has open sky instead of walls' : undefined}
           onClick={() => setTab('wall_art')}
           className={`px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-            tab === 'wall_art'
+            isOutdoorRoom
+              ? 'bg-[#EFE8DC]/60 text-[#A59586] cursor-not-allowed'
+              : tab === 'wall_art'
               ? 'bg-[#2C221E] text-[#FAF7F2]'
               : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
           }`}

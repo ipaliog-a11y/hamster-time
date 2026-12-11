@@ -1,7 +1,13 @@
 import React from 'react';
 import { Coins, Droplets, Heart, Moon, Settings, Utensils } from 'lucide-react';
+import {
+  ROOM_SPECS,
+  ROOM_UNLOCK_DAYS,
+  allRoomsUnlocked,
+  nextLockedRoom,
+} from '../game/rooms';
 import { SICKNESS_NEGLECT_DAYS } from '../game/sickness';
-import { HamsterStats, NeglectZeroDays } from '../game/types';
+import { HamsterStats, NeglectZeroDays, RoomId } from '../game/types';
 
 interface StatusHudProps {
   coins: number;
@@ -9,8 +15,12 @@ interface StatusHudProps {
   isSleeping: boolean;
   autoCare: boolean;
   playtimeDays: number;
+  currentRoom: RoomId;
+  unlockedRooms: RoomId[];
+  daysInNewestRoom: number;
   neglectZeroDays?: NeglectZeroDays;
   onOpenSettings: () => void;
+  onOpenRooms: () => void;
 }
 
 interface FloatingBarProps {
@@ -72,11 +82,19 @@ export const StatusHud: React.FC<StatusHudProps> = ({
   isSleeping,
   autoCare,
   playtimeDays,
+  currentRoom,
+  unlockedRooms,
+  daysInNewestRoom,
   neglectZeroDays,
   onOpenSettings,
+  onOpenRooms,
 }) => {
   const dayNumber = Math.floor(playtimeDays) + 1;
   const dayProgress = Math.min(1, Math.max(0, playtimeDays - Math.floor(playtimeDays)));
+  const roomSpec = ROOM_SPECS[currentRoom];
+  const nextLocked = nextLockedRoom(unlockedRooms);
+  const allUnlocked = allRoomsUnlocked(unlockedRooms);
+  const unlockPct = Math.min(100, Math.max(0, (daysInNewestRoom / ROOM_UNLOCK_DAYS) * 100));
   const worstNeglect = neglectZeroDays
     ? (
         [
@@ -92,7 +110,7 @@ export const StatusHud: React.FC<StatusHudProps> = ({
 
   return (
     <div className="fixed top-2.5 sm:top-4 inset-x-2.5 sm:inset-x-4 z-20 pointer-events-none flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-      {/* Top-Right Standalone Coins + Day Counter + Settings Gear (top row on mobile, right side on sm+) */}
+      {/* Top-Right Standalone Coins + Day Counter + Room Pill + Settings Gear */}
       <div className="order-1 sm:order-2 flex items-center justify-between sm:justify-end gap-2 sm:gap-2.5 pointer-events-auto">
         {autoCare ? (
           <div className="sm:hidden text-[11px] font-semibold text-[#2F6842] px-2 py-1 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm truncate">
@@ -102,7 +120,29 @@ export const StatusHud: React.FC<StatusHudProps> = ({
           <div className="sm:hidden" aria-hidden="true" />
         )}
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {!allUnlocked && nextLocked && (
+            <button
+              type="button"
+              onClick={onOpenRooms}
+              title={`Spend ${ROOM_UNLOCK_DAYS} days in your newest room to unlock ${ROOM_SPECS[nextLocked].name}`}
+              className="relative overflow-hidden px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-[rgba(250,247,242,0.88)] hover:bg-[#FFFDF9] border border-[#DFD5C8] shadow-sm text-[11px] font-semibold text-[#4D3D33] whitespace-nowrap transition-colors"
+            >
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 bg-[#B9D5BF]/70 transition-[width] duration-700"
+                style={{ width: `${unlockPct}%` }}
+              />
+              <span className="relative flex items-center gap-1">
+                <span>{roomSpec.emoji}</span>
+                <span className="hidden md:inline">{roomSpec.name}</span>
+                <span className="font-mono-num text-[#2F6842]">
+                  · {Math.floor(daysInNewestRoom)}/{ROOM_UNLOCK_DAYS}d → {ROOM_SPECS[nextLocked].emoji}
+                </span>
+              </span>
+            </button>
+          )}
+
           <div
             className="relative overflow-hidden px-2 sm:px-2.5 py-1 sm:py-1.5 rounded-full bg-[rgba(250,247,242,0.88)] border border-[#DFD5C8] shadow-sm text-[11px] font-mono-num font-semibold text-[#5E4B3E] whitespace-nowrap"
             title={`${playtimeDays.toFixed(1)} in-game days played · ${Math.round(dayProgress * 100)}% of today`}

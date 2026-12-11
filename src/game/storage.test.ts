@@ -129,6 +129,45 @@ describe('storage persistence & migration', () => {
     );
     expect(loadGameSave().graphicsQuality).toBe('auto');
   });
+
+  it('migrates legacy saves without room fields by crediting up to 20 days of bedroom playtime', () => {
+    const store = installMockStorage();
+    const legacy = {
+      adopted: true,
+      name: 'Peanut',
+      playtimeDays: 24.5,
+      coins: 180,
+    };
+    store.set('nibbles_and_nook_save_v1', JSON.stringify(legacy));
+
+    const loaded = loadGameSave();
+    expect(loaded.currentRoom).toBe('bedroom');
+    expect(loaded.unlockedRooms).toEqual(['bedroom']);
+    expect(loaded.daysInNewestRoom).toBe(20);
+    expect(loaded.roomLayouts).toEqual({});
+  });
+
+  it('sanitizes corrupted room progression fields safely', () => {
+    const store = installMockStorage();
+    const corrupted = {
+      ...createDefaultSave(),
+      currentRoom: 'classroom',
+      unlockedRooms: ['bedroom', 'classroom'], // skipped kitchen & playground
+      daysInNewestRoom: 999,
+      roomLayouts: {
+        bedroom: { placedItems: [], activeWallpaper: 'wp_oat_linen', activeFloor: 'fl_warm_oak', activeWallArt: 'art_sun_hills' },
+        invalid_room: { placedItems: [] },
+      },
+    };
+    store.set('nibbles_and_nook_save_v1', JSON.stringify(corrupted));
+
+    const loaded = loadGameSave();
+    expect(loaded.unlockedRooms).toEqual(['bedroom']);
+    expect(loaded.currentRoom).toBe('bedroom');
+    expect(loaded.daysInNewestRoom).toBe(20);
+    expect(loaded.roomLayouts.bedroom).toBeUndefined();
+    expect((loaded.roomLayouts as Record<string, unknown>).invalid_room).toBeUndefined();
+  });
 });
 
 

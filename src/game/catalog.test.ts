@@ -270,6 +270,55 @@ describe('2-day hunger & thirst decay and nest-only dirtiness buildup', () => {
   });
 });
 
+describe('unlockable themed rooms & starter layouts', () => {
+  it('validates that every room starter layout fits inside the 6x6 grid without overlaps and provides water, food, and bed', async () => {
+    const { ROOM_ORDER, ROOM_SPECS } = await import('./rooms');
+    for (const roomId of ROOM_ORDER) {
+      const spec = ROOM_SPECS[roomId];
+      expect(CATALOG_BY_ID[spec.defaultWallpaper]?.category).toBe('wallpaper');
+      expect(CATALOG_BY_ID[spec.defaultFloor]?.category).toBe('floor');
+      expect(CATALOG_BY_ID[spec.defaultWallArt]?.category).toBe('wall_art');
+
+      const solidCells = new Set<string>();
+      const walkableCells = new Set<string>();
+      const roles = new Set<string>();
+
+      for (const placed of spec.starterLayout) {
+        const cat = CATALOG_BY_ID[placed.itemId];
+        expect(cat).toBeDefined();
+        if (cat.interactiveRole) roles.add(cat.interactiveRole);
+
+        const cells = getOccupiedCells(placed);
+        expect(cells.length).toBeGreaterThan(0);
+        for (const c of cells) {
+          expect(c.x).toBeGreaterThanOrEqual(0);
+          expect(c.x).toBeLessThan(GRID_SIZE);
+          expect(c.z).toBeGreaterThanOrEqual(0);
+          expect(c.z).toBeLessThan(GRID_SIZE);
+          const key = `${c.x},${c.z}`;
+          const targetSet = cat.walkable ? walkableCells : solidCells;
+          expect(targetSet.has(key)).toBe(false);
+          targetSet.add(key);
+        }
+      }
+
+      expect(roles.has('bed')).toBe(true);
+      expect(roles.has('water')).toBe(true);
+      expect(roles.has('food')).toBe(true);
+    }
+  });
+
+  it('registers 6 themed props and 1 themed treat for each unlockable room', () => {
+    for (const roomId of ['kitchen', 'playground', 'classroom'] as const) {
+      const roomItems = CATALOG_ITEMS.filter((i) => i.unlockRoom === roomId);
+      const props = roomItems.filter((i) => i.category === 'furniture' || i.category === 'toy');
+      const treats = roomItems.filter((i) => i.category === 'treat');
+      expect(props.length).toBe(6);
+      expect(treats.length).toBe(1);
+    }
+  });
+});
+
 
 
 

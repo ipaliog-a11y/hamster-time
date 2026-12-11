@@ -57,6 +57,22 @@ export const ItemThumbnail: React.FC<ItemThumbnailProps> = ({ item, size = 48 })
         {item.wallpaperStyle === 'oat_linen' && (
           <path d="M0 12 H48 M0 24 H48 M0 36 H48 M12 0 V48 M24 0 V48 M36 0 V48" stroke={c2} strokeWidth="1" opacity="0.55" />
         )}
+        {item.wallpaperStyle === 'kitchen_tile' && (
+          <>
+            <rect width="48" height="20" fill="#E4EAE0" />
+            <rect y="20" width="48" height="3" fill="#B07D4F" />
+            <path d="M0 30 H48 M0 39 H48 M16 23 V30 M36 23 V30 M8 30 V39 M28 30 V39 M16 39 V48 M36 39 V48" stroke={c2} strokeWidth="1.2" />
+          </>
+        )}
+        {item.wallpaperStyle === 'classroom_mint' && (
+          <>
+            <rect y="30" width="48" height="18" fill="#B8895A" />
+            <rect y="29" width="48" height="3" fill={c2} />
+            {[6, 14, 22, 30, 38, 44].map((x) => (
+              <line key={x} x1={x} y1="32" x2={x} y2="48" stroke="#8F643D" strokeWidth="1.2" />
+            ))}
+          </>
+        )}
       </svg>
     );
   }
@@ -101,7 +117,7 @@ export const ItemThumbnail: React.FC<ItemThumbnailProps> = ({ item, size = 48 })
             <rect x="26" y="26" width="20" height="20" fill={c1} stroke={c2} strokeWidth="3" />
           </>
         )}
-        {item.floorStyle === 'sage_checker' && (
+        {(item.floorStyle === 'sage_checker' || item.floorStyle === 'kitchen_checker') && (
           <>
             {[0, 16, 32].map((x, ix) =>
               [0, 16, 32].map((y, iy) => (
@@ -115,6 +131,24 @@ export const ItemThumbnail: React.FC<ItemThumbnailProps> = ({ item, size = 48 })
                 />
               ))
             )}
+          </>
+        )}
+        {item.floorStyle === 'park_grass' && (
+          <>
+            <circle cx="14" cy="14" r="2" fill="#FAF8F0" />
+            <circle cx="34" cy="22" r="2" fill="#F6D96B" />
+            <circle cx="20" cy="36" r="2" fill="#FAF8F0" />
+            <path d="M10 26 L12 20 M28 12 L30 7 M36 38 L38 32" stroke={c2} strokeWidth="1.6" strokeLinecap="round" />
+          </>
+        )}
+        {item.floorStyle === 'school_linoleum' && (
+          <>
+            <line x1="24" y1="0" x2="24" y2="48" stroke="#B8B0A2" strokeWidth="1.2" />
+            <line x1="0" y1="24" x2="48" y2="24" stroke="#B8B0A2" strokeWidth="1.2" />
+            <circle cx="12" cy="12" r="1.8" fill="#D48A6A" />
+            <circle cx="34" cy="14" r="1.6" fill="#6D929B" />
+            <circle cx="15" cy="34" r="1.7" fill="#8BA682" />
+            <circle cx="36" cy="35" r="1.8" fill="#D8B65C" />
           </>
         )}
       </svg>
@@ -225,6 +259,27 @@ export const ItemThumbnail: React.FC<ItemThumbnailProps> = ({ item, size = 48 })
           <rect x="-7" y="-7" width="14" height="14" rx="3.5" fill={c2} />
           <circle cx="-3" cy="-2" r="1.2" fill={c1} />
           <circle cx="3" cy="2" r="1.2" fill={c1} />
+        </g>
+      )}
+      {item.id === 'cheese_cube' && (
+        <g transform="translate(24 25)">
+          <polygon points="-13,3 0,-11 13,-3 0,11" fill={c1} stroke={c2} strokeWidth="1.5" />
+          <circle cx="-2" cy="-1" r="2.2" fill={c2} />
+          <circle cx="5" cy="2" r="1.6" fill={c2} />
+        </g>
+      )}
+      {item.id === 'picnic_berry' && (
+        <g transform="translate(24 25)">
+          <circle cx="0" cy="1" r="11" fill={c1} />
+          <path d="M-4 -9 L0 -6 L4 -9 L2 -13 L-2 -13 Z" fill={c2} />
+          <circle cx="-3.5" cy="-2" r="2" fill="#9098DF" opacity="0.65" />
+        </g>
+      )}
+      {item.id === 'teachers_apple' && (
+        <g transform="translate(24 25)">
+          <path d="M-11 -4 Q0 -12 11 -4 Q12 10 0 13 Q-12 10 -11 -4 Z" fill={c1} />
+          <path d="M-7 -2 Q0 -8 7 -2 Q8 7 0 9 Q-8 7 -7 -2 Z" fill={c2} />
+          <line x1="0" y1="-8" x2="2" y2="-14" stroke="#6E4B2E" strokeWidth="2" strokeLinecap="round" />
         </g>
       )}
       {item.id === 'cedar_wheel' && (
@@ -510,6 +565,163 @@ export const ItemThumbnail: React.FC<ItemThumbnailProps> = ({ item, size = 48 })
           <line x1="17" y1="23" x2="14" y2="38" stroke={c2} strokeWidth="2.8" strokeLinecap="round" />
           <line x1="31" y1="23" x2="34" y2="38" stroke={c2} strokeWidth="2.8" strokeLinecap="round" />
           <line x1="16" y1="31" x2="32" y2="31" stroke={c2} strokeWidth="2" />
+        </g>
+      )}
+      {item.id === 'mini_fridge' && (
+        <g>
+          <rect x="13" y="9" width="22" height="30" rx="3" fill={c1} />
+          <line x1="13" y1="20" x2="35" y2="20" stroke="#E3E7EA" strokeWidth="1.8" />
+          <line x1="17" y1="24" x2="17" y2="32" stroke="#E3E7EA" strokeWidth="2.2" strokeLinecap="round" />
+        </g>
+      )}
+      {item.id === 'toy_stove' && (
+        <g>
+          <rect x="10" y="15" width="28" height="24" rx="2" fill={c1} />
+          <rect x="10" y="13" width="28" height="4" fill="#FAF5EB" />
+          <rect x="15" y="23" width="18" height="11" rx="1.5" fill={c2} />
+          <circle cx="15" cy="19" r="1.4" fill="#D4A84E" />
+          <circle cx="21" cy="19" r="1.4" fill="#D4A84E" />
+          <circle cx="27" cy="19" r="1.4" fill="#D4A84E" />
+          <circle cx="33" cy="19" r="1.4" fill="#D4A84E" />
+        </g>
+      )}
+      {item.id === 'counter_sink' && (
+        <g>
+          <rect x="8" y="19" width="32" height="19" rx="2" fill={c1} />
+          <rect x="7" y="17" width="34" height="4" rx="1" fill="#B88454" />
+          <rect x="12" y="18" width="12" height="6" rx="1" fill={c2} />
+          <path d="M18 17 V12 Q18 9 21 12" stroke="#D4A84E" strokeWidth="2" fill="none" />
+        </g>
+      )}
+      {item.id === 'teacup_hideout' && (
+        <g>
+          <ellipse cx="24" cy="36" rx="14" ry="3.5" fill={c2} stroke="#D4A84E" strokeWidth="1.2" />
+          <path d="M13 18 H34 L31 33 Q24 36 16 33 Z" fill={c1} />
+          <path d="M33 21 Q39 21 38 26 Q38 30 32 30" stroke={c2} strokeWidth="2.4" fill="none" />
+        </g>
+      )}
+      {item.id === 'fruit_bowl_table' && (
+        <g>
+          <rect x="22" y="27" width="4" height="11" fill={c1} />
+          <ellipse cx="24" cy="38" rx="9" ry="2.5" fill="#8C5C36" />
+          <ellipse cx="24" cy="26" rx="13" ry="3.5" fill={c1} />
+          <circle cx="20" cy="21" r="3" fill={c2} />
+          <circle cx="27" cy="21" r="3" fill="#7BB66E" />
+          <circle cx="24" cy="19" r="2.8" fill="#F2C14E" />
+        </g>
+      )}
+      {item.id === 'rolling_pin_chew' && (
+        <g>
+          <rect x="11" y="23" width="26" height="8" rx="3" fill={c1} />
+          <rect x="6" y="25" width="6" height="4" rx="1.5" fill="#C95B48" />
+          <rect x="36" y="25" width="6" height="4" rx="1.5" fill="#C95B48" />
+          <line x1="19" y1="22" x2="19" y2="32" stroke="#E5B85B" strokeWidth="2.5" />
+          <line x1="29" y1="22" x2="29" y2="32" stroke="#88AB75" strokeWidth="2.5" />
+        </g>
+      )}
+      {item.id === 'mini_slide' && (
+        <g>
+          <rect x="10" y="13" width="10" height="24" rx="1" fill={c2} />
+          <path d="M19 16 L38 35 L33 37 L16 20 Z" fill={c1} />
+          <line x1="10" y1="21" x2="16" y2="21" stroke="#DFC7A5" strokeWidth="2" />
+          <line x1="10" y1="28" x2="16" y2="28" stroke="#DFC7A5" strokeWidth="2" />
+        </g>
+      )}
+      {item.id === 'swing_set' && (
+        <g>
+          <path d="M10 38 L16 12 H32 L38 38" stroke={c2} strokeWidth="2.8" fill="none" strokeLinecap="round" />
+          <line x1="16" y1="12" x2="32" y2="12" stroke={c1} strokeWidth="3" />
+          <line x1="21" y1="12" x2="21" y2="29" stroke="#D6C2A3" strokeWidth="1.5" />
+          <line x1="27" y1="12" x2="27" y2="29" stroke="#D6C2A3" strokeWidth="1.5" />
+          <rect x="18" y="29" width="12" height="3.5" rx="1" fill={c2} />
+        </g>
+      )}
+      {item.id === 'sandbox' && (
+        <g>
+          <rect x="9" y="21" width="30" height="15" rx="2" fill={c2} />
+          <rect x="12" y="20" width="24" height="9" rx="1" fill={c1} />
+          <polygon points="15,24 20,16 25,24" fill="#D9B982" />
+          <rect x="28" y="18" width="5" height="6" rx="1" fill="#D95D4E" />
+        </g>
+      )}
+      {item.id === 'merry_go_round' && (
+        <g>
+          <ellipse cx="24" cy="31" rx="15" ry="5" fill={c1} />
+          <ellipse cx="24" cy="30" rx="10" ry="3.2" fill={c2} />
+          <line x1="24" y1="15" x2="24" y2="30" stroke="#D4A84E" strokeWidth="2.4" />
+          <path d="M14 29 Q18 17 24 24 Q30 17 34 29" stroke="#FAF6EE" strokeWidth="2" fill="none" />
+        </g>
+      )}
+      {item.id === 'hopscotch_mat' && (
+        <g>
+          <rect x="14" y="7" width="20" height="34" rx="2" fill={c1} />
+          <rect x="19" y="10" width="10" height="7" rx="1" fill={c2} />
+          <rect x="16" y="19" width="7" height="7" rx="1" fill="#E8998D" />
+          <rect x="25" y="19" width="7" height="7" rx="1" fill="#9CC5A1" />
+          <rect x="19" y="28" width="10" height="8" rx="1" fill={c2} />
+        </g>
+      )}
+      {item.id === 'park_bench' && (
+        <g>
+          <rect x="10" y="16" width="28" height="10" rx="1.5" fill={c1} />
+          <rect x="8" y="26" width="32" height="5" rx="1.5" fill="#C29060" />
+          <line x1="12" y1="31" x2="12" y2="38" stroke={c2} strokeWidth="2.5" />
+          <line x1="36" y1="31" x2="36" y2="38" stroke={c2} strokeWidth="2.5" />
+        </g>
+      )}
+      {item.id === 'school_desk' && (
+        <g>
+          <rect x="10" y="18" width="28" height="5" rx="1.5" fill={c1} />
+          <rect x="13" y="23" width="22" height="5" fill={c2} />
+          <line x1="14" y1="28" x2="14" y2="38" stroke={c2} strokeWidth="2.5" />
+          <line x1="34" y1="28" x2="34" y2="38" stroke={c2} strokeWidth="2.5" />
+        </g>
+      )}
+      {item.id === 'easel_chalkboard' && (
+        <g>
+          <line x1="14" y1="38" x2="21" y2="11" stroke={c2} strokeWidth="2.2" />
+          <line x1="34" y1="38" x2="27" y2="11" stroke={c2} strokeWidth="2.2" />
+          <rect x="12" y="13" width="24" height="17" rx="1.5" fill={c1} stroke={c2} strokeWidth="2" />
+          <line x1="16" y1="19" x2="26" y2="19" stroke="#FAF8F0" strokeWidth="1.5" />
+          <line x1="16" y1="24" x2="29" y2="24" stroke="#F4D35E" strokeWidth="1.5" />
+        </g>
+      )}
+      {item.id === 'spinning_globe' && (
+        <g>
+          <circle cx="24" cy="24" r="13" fill={c1} />
+          <ellipse cx="20" cy="21" rx="4.5" ry="6" fill={c2} />
+          <ellipse cx="29" cy="26" rx="4" ry="4.5" fill={c2} />
+          <circle cx="24" cy="24" r="13.5" fill="none" stroke="#D4A84E" strokeWidth="1.6" />
+        </g>
+      )}
+      {item.id === 'pencil_cup_hideout' && (
+        <g>
+          <rect x="16" y="10" width="4" height="14" fill={c2} />
+          <rect x="22" y="8" width="4" height="16" fill="#5B9AC4" />
+          <rect x="28" y="11" width="4" height="13" fill="#6EA887" />
+          <rect x="13" y="20" width="22" height="18" rx="3" fill={c1} />
+          <path d="M20 38 V30 A4 4 0 0 1 28 30 V38 Z" fill="#FAF3E6" />
+        </g>
+      )}
+      {item.id === 'book_stack_stairs' && (
+        <g>
+          <rect x="10" y="31" width="28" height="6" rx="1.5" fill={c1} />
+          <rect x="12" y="25" width="24" height="6" rx="1.5" fill={c2} />
+          <rect x="14" y="19" width="20" height="6" rx="1.5" fill="#587A5A" />
+          <rect x="16" y="13" width="16" height="6" rx="1.5" fill="#C89648" />
+        </g>
+      )}
+      {item.id === 'abacus' && (
+        <g>
+          <rect x="11" y="12" width="26" height="25" rx="2" fill="none" stroke={c1} strokeWidth="3" />
+          {[19, 25, 31].map((y, idx) => (
+            <g key={y}>
+              <line x1="12" y1={y} x2="36" y2={y} stroke="#D4A84E" strokeWidth="1.4" />
+              <circle cx={16 + idx * 2} cy={y} r="2.2" fill={c2} />
+              <circle cx={21 + idx * 2} cy={y} r="2.2" fill="#E6B84D" />
+              <circle cx={31} cy={y} r="2.2" fill="#6EA887" />
+            </g>
+          ))}
         </g>
       )}
     </svg>

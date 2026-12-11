@@ -34,6 +34,15 @@ export type HamsterMood =
   | 'thirsty'
   | 'sleepy';
 
+export type RoomId = 'bedroom' | 'kitchen' | 'playground' | 'classroom';
+
+export interface RoomLayout {
+  placedItems: PlacedItem[];
+  activeWallpaper: string;
+  activeFloor: string;
+  activeWallArt: string;
+}
+
 export type ItemCategory = 'treat' | 'toy' | 'furniture' | 'wallpaper' | 'floor' | 'wall_art';
 
 export type FloorStyle =
@@ -42,7 +51,20 @@ export type FloorStyle =
   | 'smoked_walnut'
   | 'terracotta_tile'
   | 'tatami_weave'
-  | 'sage_checker';
+  | 'sage_checker'
+  | 'kitchen_checker'
+  | 'school_linoleum'
+  | 'park_grass';
+
+export type WallpaperStyle =
+  | 'oat_linen'
+  | 'sage_stripe'
+  | 'honey_gingham'
+  | 'starry_dusk'
+  | 'terracotta_arch'
+  | 'cedar_slats'
+  | 'kitchen_tile'
+  | 'classroom_mint';
 
 export type WallArtStyle =
   | 'sun_hills'
@@ -68,6 +90,8 @@ export interface CatalogItem {
   description: string;
   accentHex: string;
   secondaryHex: string;
+  // Optional room unlock gate for shop purchases
+  unlockRoom?: RoomId;
   // Treat stats
   hungerBoost?: number;
   happinessBoost?: number;
@@ -94,7 +118,7 @@ export interface CatalogItem {
   // Customizable texture/finish options for furniture & carpets
   textureVariants?: TextureVariantOption[];
   // Surface & wall art styles
-  wallpaperStyle?: 'oat_linen' | 'sage_stripe' | 'honey_gingham' | 'starry_dusk' | 'terracotta_arch' | 'cedar_slats';
+  wallpaperStyle?: WallpaperStyle;
   floorStyle?: FloorStyle;
   wallArtStyle?: WallArtStyle;
 }
@@ -250,6 +274,10 @@ export interface GameSaveData {
   ownedWallArt: string[];
   placedItems: PlacedItem[];
   unlockedMoments: string[];
+  currentRoom: RoomId;
+  unlockedRooms: RoomId[];
+  daysInNewestRoom: number;
+  roomLayouts: Partial<Record<RoomId, RoomLayout>>;
 }
 
 export interface FloatingToast {

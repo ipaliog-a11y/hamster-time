@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Coins, X } from 'lucide-react';
+import { Coins, Lock, X } from 'lucide-react';
 import { CATALOG_ITEMS } from '../game/catalog';
-import { CatalogItem, ItemCategory } from '../game/types';
+import { ROOM_SPECS, isItemUnlocked } from '../game/rooms';
+import { CatalogItem, ItemCategory, RoomId } from '../game/types';
 import { ItemThumbnail } from './ItemThumbnail';
 
 interface ShopDrawerProps {
@@ -10,6 +11,7 @@ interface ShopDrawerProps {
   ownedWallpapers: string[];
   ownedFloors: string[];
   ownedWallArt: string[];
+  unlockedRooms: RoomId[];
   onBuyItem: (item: CatalogItem) => void;
   onClose: () => void;
 }
@@ -29,6 +31,7 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
   ownedWallpapers,
   ownedFloors,
   ownedWallArt,
+  unlockedRooms,
   onBuyItem,
   onClose,
 }) => {
@@ -112,24 +115,43 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
             (item.category === 'floor' && ownedFloors.includes(item.id)) ||
             (item.category === 'wall_art' && ownedWallArt.includes(item.id));
           const bagCount = inventory[item.id] ?? 0;
-          const canAfford = coins >= item.price;
+          const unlocked = isItemUnlocked(item, unlockedRooms);
+          const canAfford = unlocked && coins >= item.price;
+          const lockLabel = item.unlockRoom
+            ? `Unlocks with ${ROOM_SPECS[item.unlockRoom].name}`
+            : '';
 
           return (
             <div
               key={item.id}
-              className="rounded-xl bg-[#FFFDF9] border border-[#E6DCCF] p-3 flex items-start gap-3"
+              className={`rounded-xl border p-3 flex items-start gap-3 ${
+                unlocked
+                  ? 'bg-[#FFFDF9] border-[#E6DCCF]'
+                  : 'bg-[#F3ECE2]/75 border-[#E2D8CA] opacity-75'
+              }`}
             >
               <ItemThumbnail item={item} size={52} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2">
                   <h3 className="text-sm font-semibold text-[#2C221E] truncate">{item.name}</h3>
-                  {bagCount > 0 && !isSurface && (
+                  {!unlocked ? (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-[#E8DFD2] text-[#6B5749] text-[10px] font-semibold shrink-0">
+                      <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                      {item.unlockRoom ? ROOM_SPECS[item.unlockRoom].emoji : ''}
+                    </span>
+                  ) : bagCount > 0 && !isSurface ? (
                     <span className="text-[11px] text-[#7A6454] shrink-0 font-mono-num">
                       {bagCount} in bag
                     </span>
-                  )}
+                  ) : null}
                 </div>
                 <p className="text-xs text-[#6B5749] mt-0.5 leading-snug">{item.description}</p>
+                {!unlocked && (
+                  <div className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#8A6D53]">
+                    <Lock className="w-3 h-3" aria-hidden="true" />
+                    <span>{lockLabel}</span>
+                  </div>
+                )}
                 {item.category === 'treat' && (
                   <div className="text-[11px] text-[#4A7C59] font-medium mt-1">
                     +{item.hungerBoost ?? 0} Food · +{item.happinessBoost ?? 0} Joy
@@ -169,7 +191,16 @@ export const ShopDrawer: React.FC<ShopDrawerProps> = ({
                         : 'Starter'
                       : `${item.price} coins`}
                   </span>
-                  {isOwnedSurface ? (
+                  {!unlocked ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#E8DFD2] text-[#8A7766] cursor-not-allowed whitespace-nowrap shrink-0 flex items-center gap-1"
+                    >
+                      <Lock className="w-3 h-3" aria-hidden="true" />
+                      Locked
+                    </button>
+                  ) : isOwnedSurface ? (
                     <span className="text-xs font-semibold text-[#4A7C59]">Owned</span>
                   ) : (
                     <button

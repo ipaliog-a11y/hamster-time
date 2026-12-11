@@ -1,8 +1,54 @@
 import { STARTER_PLACED_ITEMS } from './catalog';
 import { sanitizeUnlockedMoments } from './moments';
-import { GameSaveData } from './types';
+import {
+  ROOM_SPECS,
+  ROOM_UNLOCK_DAYS,
+  allRoomsUnlocked,
+  isValidRoomId,
+  sanitizeUnlockedRooms,
+} from './rooms';
+import { GameSaveData, PlacedItem, RoomId, RoomLayout } from './types';
 
 const STORAGE_KEY = 'nibbles_and_nook_save_v1';
+
+function sanitizePlacedList(rawPlaced: PlacedItem[]): PlacedItem[] {
+  // Safely clamp any existing placed cedar_wheel (now 2x1) inside the 6x6 grid
+  return rawPlaced.map((p) => {
+    if (p.itemId === 'cedar_wheel') {
+      const isRot = p.rotation === 90 || p.rotation === 270;
+      return {
+        ...p,
+        gridX: Math.min(p.gridX, isRot ? 5 : 4),
+        gridZ: Math.min(p.gridZ, isRot ? 4 : 5),
+      };
+    }
+    return p;
+  });
+}
+
+function sanitizeRoomLayouts(
+  rawLayouts: unknown,
+  currentRoom: RoomId
+): Partial<Record<RoomId, RoomLayout>> {
+  if (!rawLayouts || typeof rawLayouts !== 'object') return {};
+  const rec = rawLayouts as Record<string, unknown>;
+  const out: Partial<Record<RoomId, RoomLayout>> = {};
+  for (const [key, val] of Object.entries(rec)) {
+    if (!isValidRoomId(key) || key === currentRoom) continue;
+    if (!val || typeof val !== 'object') continue;
+    const layout = val as Partial<RoomLayout>;
+    if (!Array.isArray(layout.placedItems)) continue;
+    out[key] = {
+      placedItems: sanitizePlacedList(layout.placedItems),
+      activeWallpaper:
+        typeof layout.activeWallpaper === 'string' ? layout.activeWallpaper : 'wp_oat_linen',
+      activeFloor: typeof layout.activeFloor === 'string' ? layout.activeFloor : 'fl_warm_oak',
+      activeWallArt:
+        typeof layout.activeWallArt === 'string' ? layout.activeWallArt : 'art_sun_hills',
+    };
+  }
+  return out;
+}
 
 export function createDefaultSave(): GameSaveData {
   return {
@@ -57,6 +103,10 @@ export function createDefaultSave(): GameSaveData {
     ownedWallArt: ['art_sun_hills'],
     placedItems: STARTER_PLACED_ITEMS.map((item) => ({ ...item })),
     unlockedMoments: [],
+    currentRoom: 'bedroom',
+    unlockedRooms: ['bedroom'],
+    daysInNewestRoom: 0,
+    roomLayouts: {},
   };
 }
 
@@ -71,18 +121,7 @@ export function loadGameSave(): GameSaveData {
         ? parsed.placedItems
         : fallback.placedItems;
 
-    // Safely clamp any existing placed cedar_wheel (now 2x1) inside the 6x6 grid
-    const sanitizedPlaced = rawPlaced.map((p) => {
-      if (p.itemId === 'cedar_wheel') {
-        const isRot = p.rotation === 90 || p.rotation === 270;
-        return {
-          ...p,
-          gridX: Math.min(p.gridX, isRot ? 5 : 4),
-          gridZ: Math.min(p.gridZ, isRot ? 4 : 5),
-        };
-      }
-      return p;
-    });
+    const sanitizedPlaced = sanitizePlacedList(rawPlaced);
 
     const validDayDuration =
       parsed.dayDurationMinutes === 2 ||
@@ -107,13 +146,33 @@ export function loadGameSave(): GameSaveData {
         ? parsed.sickReason
         : null;
 
-    return {
+    const safePlaytimeDays =
+      typeof parsed.playtimeDays === 'number' && Number.isFinite(parsed.playtimeDays)
+        ? Math.max(0, parsed.playtimeDays)
+        : fallback.playtimeDays;
+
+    const unlockedRooms = sanitizeUnlockedRooms(parsed.unlockedRooms);
+    const currentRoom: RoomId =
+      isValidRoomId(parsed.currentRoom) && unlockedRooms.includes(parsed.currentRoom)
+        ? parsed.currentRoom
+        : 'bedroom';
+
+    // Credit legacy saves (which lacked daysInNewestRoom) with up to 20 days of bedroom playtime
+    const hasExplicitProgress =
+      typeof parsed.daysInNewestRoom === 'number' && Number.isFinite(parsed.daysInNewestRoom);
+    const rawDaysInNewest = hasExplicitProgress
+      ? parsed.daysInNewestRoom!
+      : unlockedRooms.length === 1
+      ? Math.min(safePlaytimeDays, ROOM_UNLOCK_DAYS)
+      : 0;
+    const daysInNewestRoom = allRoomsUnlocked(unlockedRooms)
+      ? 0
+      : Math.max(0, Math.min(ROOM_UNLOCK_DAYS, rawDaysInNewest));
+
+    const result: GameSaveData = {
       ...fallback,
       ...parsed,
-      playtimeDays:
-        typeof parsed.playtimeDays === 'number' && Number.isFinite(parsed.playtimeDays)
-          ? Math.max(0, parsed.playtimeDays)
-          : fallback.playtimeDays,
+      playtimeDays: safePlaytimeDays,
       dayDurationMinutes: validDayDuration,
       graphicsQuality:
         parsed.graphicsQuality === 'low' ||
@@ -196,7 +255,43 @@ export function loadGameSave(): GameSaveData {
         : fallback.ownedWallArt,
       placedItems: sanitizedPlaced,
       unlockedMoments: sanitizeUnlockedMoments(parsed.unlockedMoments),
+      currentRoom,
+      unlockedRooms,
+      daysInNewestRoom,
+      roomLayouts: sanitizeRoomLayouts(parsed.roomLayouts, currentRoom),
     };
+
+    if (import.meta.env.DEV && typeof window !== 'undefined' && window.location?.search) {
+      const params = new URLSearchParams(window.location.search);
+      const devUnlockAll = params.get('devUnlockAll') === '1';
+      const devDays = params.get('devDays');
+      const devRoom = params.get('devRoom');
+      const devAdopt = params.get('devAdopt') === '1';
+      if (devAdopt || devUnlockAll || devDays || devRoom) {
+        result.adopted = true;
+        result.dayDurationMinutes = 2;
+      }
+      if (devUnlockAll) {
+        result.unlockedRooms = ['bedroom', 'kitchen', 'playground', 'classroom'];
+        result.daysInNewestRoom = 0;
+      }
+      if (devDays !== null) {
+        const n = Number(devDays);
+        if (Number.isFinite(n)) {
+          result.daysInNewestRoom = Math.max(0, Math.min(ROOM_UNLOCK_DAYS, n));
+        }
+      }
+      if (isValidRoomId(devRoom) && result.unlockedRooms.includes(devRoom)) {
+        const spec = ROOM_SPECS[devRoom];
+        result.currentRoom = devRoom;
+        result.activeWallpaper = spec.defaultWallpaper;
+        result.activeFloor = spec.defaultFloor;
+        result.activeWallArt = spec.defaultWallArt;
+        result.placedItems = spec.starterLayout.map((p) => ({ ...p }));
+      }
+    }
+
+    return result;
   } catch {
     return fallback;
   }

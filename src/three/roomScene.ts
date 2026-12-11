@@ -49,6 +49,7 @@ import {
   LightingSettings,
   PlacedItem,
   QualityTier,
+  RoomId,
   SandBathOverlayState,
   SicknessPhase,
   StoredHouseFood,
@@ -71,12 +72,8 @@ import {
   probeHardwareSignals,
   resolveQualityTier,
 } from './performance';
-import {
-  createFloorTextures,
-  createSoftShadowTexture,
-  createWallArtTexture,
-  createWallpaperTexture,
-} from './textures';
+import { RoomShell, buildRoomShell } from './roomShells';
+import { createSoftShadowTexture } from './textures';
 
 export interface RoomEngineCallbacks {
   onPetted: () => void;
@@ -212,6 +209,8 @@ interface PlacedSceneObject {
   tunnelWiggle: number;
   seesawAngle: number;
   seesawVel: number;
+  doorOpen: boolean;
+  doorAngle: number;
   ballPos: THREE.Vector3;
   ballVel: THREE.Vector3;
   lampGlow: number;
@@ -264,19 +263,8 @@ export class HamsterRoomEngine {
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
   private maxAnisotropy = 4;
 
-  // Room architecture references
-  private wallMeshes: THREE.Mesh[] = [];
-  private wallMat!: THREE.MeshStandardMaterial;
-  private currentWallpaperTex: THREE.CanvasTexture | null = null;
-  private floorMat!: THREE.MeshStandardMaterial;
-  private currentFloorMap: THREE.CanvasTexture | null = null;
-  private currentFloorBump: THREE.CanvasTexture | null = null;
-  private wallArtMat!: THREE.MeshStandardMaterial;
-  private currentWallArtTex: THREE.CanvasTexture | null = null;
-  private windowSkyMat!: THREE.MeshBasicMaterial;
-  private windowStarGroup!: THREE.Group;
-  private sunbeamMesh!: THREE.Mesh;
-  private sunbeamMat!: THREE.MeshBasicMaterial;
+  // Modular room shell architecture
+  private roomShell!: RoomShell;
 
   // Dynamic Day/Night & Interior Lighting Rig
   private sunLight!: THREE.DirectionalLight;
@@ -531,7 +519,8 @@ export class HamsterRoomEngine {
     callbacks: RoomEngineCallbacks,
     initialFloor = 'fl_warm_oak',
     initialWallArt = 'art_sun_hills',
-    initialGraphicsQuality: GraphicsQualitySetting = 'auto'
+    initialGraphicsQuality: GraphicsQualitySetting = 'auto',
+    initialRoom: RoomId = 'bedroom'
   ) {
     this.container = container;
     this.callbacks = callbacks;
@@ -553,7 +542,7 @@ export class HamsterRoomEngine {
     }
 
     this.initSceneAndLighting();
-    this.buildCozyRoomArchitecture(initialWallpaper, initialFloor, initialWallArt);
+    this.installRoomShell(initialRoom, initialWallpaper, initialFloor, initialWallArt);
     this.initParticleGeometries();
     this.initGridOverlay();
 
@@ -749,218 +738,23 @@ export class HamsterRoomEngine {
     this.controls.maxPolarAngle = 2.28;
   }
 
-  private buildCozyRoomArchitecture(
-    initialWallpaperId: string,
-    initialFloorId: string,
-    initialWallArtId: string
+  private installRoomShell(
+    room: RoomId,
+    wallpaperId: string,
+    floorId: string,
+    wallArtId: string
   ): void {
-    const roomGroup = new THREE.Group();
-    roomGroup.name = 'CozyRoomShell';
-    this.scene.add(roomGroup);
-
-    const floorSize = GRID_SIZE;
-    const wallHeight = 3.25;
-    const wallThick = 0.24;
-    const half = floorSize / 2;
-
-    const floorItem = CATALOG_BY_ID[initialFloorId];
-    const floorStyle = floorItem?.floorStyle ?? 'warm_oak';
-    const { map: floorMap, bumpMap: floorBump } = createFloorTextures(
-      floorStyle,
-      this.maxAnisotropy,
-      this.qualityProfile.textureScale,
-      this.qualityProfile.enableFloorBump
-    );
-    this.currentFloorMap = floorMap;
-    this.currentFloorBump = floorBump;
-    this.floorMat = new THREE.MeshStandardMaterial({
-      map: floorMap,
-      bumpMap: floorBump,
-      bumpScale: floorBump ? 0.014 : 0,
-      roughness: floorStyle === 'terracotta_tile' || floorStyle === 'tatami_weave' ? 0.84 : 0.66,
-      metalness: 0.02,
-    });
-    const floor = new THREE.Mesh(new THREE.BoxGeometry(floorSize, 0.24, floorSize), this.floorMat);
-    floor.position.set(0, -0.12, 0);
-    floor.receiveShadow = this.qualityProfile.shadowsEnabled;
-    roomGroup.add(floor);
-
-    const plinthMat = new THREE.MeshStandardMaterial({ color: '#6E4D36', roughness: 0.72 });
-    const plinth = new THREE.Mesh(
-      new THREE.BoxGeometry(floorSize + 0.44, 0.34, floorSize + 0.44),
-      plinthMat
-    );
-    plinth.position.set(-0.08, -0.34, -0.08);
-    plinth.receiveShadow = this.qualityProfile.shadowsEnabled;
-    roomGroup.add(plinth);
-
-    const wpItem = CATALOG_BY_ID[initialWallpaperId];
-    const wpStyle = wpItem?.wallpaperStyle ?? 'oat_linen';
-    this.currentWallpaperTex = createWallpaperTexture(
-      wpStyle,
-      this.maxAnisotropy,
-      this.qualityProfile.textureScale
-    );
-    this.wallMat = new THREE.MeshStandardMaterial({
-      map: this.currentWallpaperTex,
-      roughness: 0.9,
-      metalness: 0.0,
-    });
-    const exteriorMat = new THREE.MeshStandardMaterial({ color: '#D4C7B7', roughness: 0.85 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: '#F6F0E6', roughness: 0.55 });
-    const sillWoodMat = new THREE.MeshStandardMaterial({ color: '#A5754A', roughness: 0.62 });
-
-    const backWall = new THREE.Mesh(
-      new THREE.BoxGeometry(floorSize + wallThick, wallHeight, wallThick),
-      [exteriorMat, exteriorMat, exteriorMat, exteriorMat, this.wallMat, exteriorMat]
-    );
-    backWall.position.set(-wallThick * 0.5, wallHeight * 0.5, -half - wallThick * 0.5);
-    backWall.receiveShadow = true;
-    backWall.castShadow = true;
-    roomGroup.add(backWall);
-    this.wallMeshes.push(backWall);
-
-    const leftWallParts: Array<{ y: number; z: number; h: number; d: number }> = [
-      { y: 0.525, z: 0, h: 1.05, d: floorSize },
-      { y: 2.9, z: 0, h: 0.7, d: floorSize },
-      { y: 1.8, z: -2.025, h: 1.5, d: 1.95 },
-      { y: 1.8, z: 2.025, h: 1.5, d: 1.95 },
-    ];
-    for (const seg of leftWallParts) {
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(wallThick, seg.h, seg.d),
-        [this.wallMat, exteriorMat, exteriorMat, exteriorMat, exteriorMat, exteriorMat]
-      );
-      m.position.set(-half - wallThick * 0.5, seg.y, seg.z);
-      m.receiveShadow = true;
-      m.castShadow = true;
-      roomGroup.add(m);
-      this.wallMeshes.push(m);
+    if (this.roomShell) {
+      this.scene.remove(this.roomShell.group);
+      this.roomShell.dispose();
     }
-
-    const baseBack = new THREE.Mesh(new THREE.BoxGeometry(floorSize, 0.22, 0.05), trimMat);
-    baseBack.position.set(0, 0.11, -half + 0.025);
-    roomGroup.add(baseBack);
-
-    const baseLeft = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.22, floorSize), trimMat);
-    baseLeft.position.set(-half + 0.025, 0.11, 0);
-    roomGroup.add(baseLeft);
-
-    const crownBack = new THREE.Mesh(new THREE.BoxGeometry(floorSize + 0.28, 0.1, 0.28), trimMat);
-    crownBack.position.set(-0.12, wallHeight + 0.04, -half - 0.12);
-    roomGroup.add(crownBack);
-
-    const crownLeft = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.1, floorSize + 0.06), trimMat);
-    crownLeft.position.set(-half - 0.12, wallHeight + 0.04, 0.02);
-    roomGroup.add(crownLeft);
-
-    // Mullioned Window on Left Wall (-X)
-    const winFrame = new THREE.Group();
-    winFrame.position.set(-half - 0.04, 1.8, 0);
-    roomGroup.add(winFrame);
-
-    const frameTop = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.09, 2.18), trimMat);
-    frameTop.position.set(0, 0.75, 0);
-    winFrame.add(frameTop);
-
-    const frameBot = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 2.28), sillWoodMat);
-    frameBot.position.set(0.05, -0.75, 0);
-    frameBot.castShadow = true;
-    winFrame.add(frameBot);
-
-    for (const fz of [-1.05, 1.05]) {
-      const jamb = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.56, 0.09), trimMat);
-      jamb.position.set(0, 0, fz);
-      winFrame.add(jamb);
-    }
-
-    const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.48, 0.055), trimMat);
-    mullionV.position.set(0.02, 0, 0);
-    winFrame.add(mullionV);
-    const mullionH = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.055, 2.06), trimMat);
-    mullionH.position.set(0.02, 0.05, 0);
-    winFrame.add(mullionH);
-
-    this.windowSkyMat = new THREE.MeshBasicMaterial({ color: '#AED6F1' });
-    const skyBack = new THREE.Mesh(new THREE.PlaneGeometry(2.06, 1.46), this.windowSkyMat);
-    skyBack.rotation.y = Math.PI / 2;
-    skyBack.position.set(-0.16, 0, 0);
-    winFrame.add(skyBack);
-
-    this.windowStarGroup = new THREE.Group();
-    this.windowStarGroup.position.set(-0.145, 0, 0);
-    winFrame.add(this.windowStarGroup);
-
-    const moonMat = new THREE.MeshBasicMaterial({ color: '#FFF3C4' });
-    const moon = new THREE.Mesh(new THREE.CircleGeometry(0.16, 20), moonMat);
-    moon.rotation.y = Math.PI / 2;
-    moon.position.set(0, 0.36, -0.45);
-    this.windowStarGroup.add(moon);
-
-    const starCoords: Array<[number, number, number]> = [
-      [0.44, 0.35, 0.024],
-      [0.18, 0.65, 0.02],
-      [0.52, -0.1, 0.018],
-      [-0.12, -0.68, 0.022],
-      [0.25, 0.15, 0.016],
-      [-0.22, 0.52, 0.02],
-    ];
-    for (const [sy, sz, sr] of starCoords) {
-      const st = new THREE.Mesh(new THREE.CircleGeometry(sr, 8), moonMat);
-      st.rotation.y = Math.PI / 2;
-      st.position.set(0, sy, sz);
-      this.windowStarGroup.add(st);
-    }
-
-    // Translucent sunbeam shaft streaming through the window
-    this.sunbeamMat = new THREE.MeshBasicMaterial({
-      color: '#FFF2CC',
-      transparent: true,
-      opacity: 0.16,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+    this.roomShell = buildRoomShell(room, {
+      wallpaperId,
+      floorId,
+      wallArtId,
+      maxAnisotropy: this.maxAnisotropy,
     });
-    this.sunbeamMesh = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.9), this.sunbeamMat);
-    this.sunbeamMesh.position.set(-1.65, 1.15, 0.15);
-    this.sunbeamMesh.rotation.set(-0.14, 0.18, -0.66);
-    roomGroup.add(this.sunbeamMesh);
-
-    const miniPot = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.085, 0.065, 0.12, 12),
-      new THREE.MeshStandardMaterial({ color: '#C6704B', roughness: 0.8 })
-    );
-    miniPot.position.set(-half + 0.04, 1.15, 0.72);
-    roomGroup.add(miniPot);
-    const succ = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.085, 0),
-      new THREE.MeshStandardMaterial({ color: '#6E9A74', roughness: 0.75 })
-    );
-    succ.position.set(-half + 0.04, 1.24, 0.72);
-    roomGroup.add(succ);
-
-    const artGroup = new THREE.Group();
-    artGroup.position.set(-0.32, 2.02, -half + 0.03);
-    roomGroup.add(artGroup);
-
-    const artFrame = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.92, 0.055), sillWoodMat);
-    artFrame.castShadow = true;
-    artGroup.add(artFrame);
-
-    const artItem = CATALOG_BY_ID[initialWallArtId];
-    const artStyle = artItem?.wallArtStyle ?? 'sun_hills';
-    this.currentWallArtTex = createWallArtTexture(
-      artStyle,
-      this.maxAnisotropy,
-      this.qualityProfile.textureScale
-    );
-    this.wallArtMat = new THREE.MeshStandardMaterial({
-      map: this.currentWallArtTex,
-      roughness: 0.78,
-      metalness: 0.0,
-    });
-    const artCanvas = new THREE.Mesh(new THREE.PlaneGeometry(1.14, 0.8), this.wallArtMat);
-    artCanvas.position.z = 0.03;
-    artGroup.add(artCanvas);
+    this.scene.add(this.roomShell.group);
   }
 
   private initParticleGeometries(): void {
@@ -1020,53 +814,64 @@ export class HamsterRoomEngine {
     this.hamster?.applyBreedVisuals(breedId);
   }
 
+  public setRoom(
+    room: RoomId,
+    wallpaperId: string,
+    floorId: string,
+    wallArtId: string
+  ): void {
+    if (this.roomShell?.room === room) {
+      this.setWallpaper(wallpaperId);
+      this.setFloor(floorId);
+      this.setWallArt(wallArtId);
+      return;
+    }
+
+    this.installRoomShell(room, wallpaperId, floorId, wallArtId);
+    this.clearScatterMorsels();
+    for (const tr of this.activeTreats) {
+      this.scene.remove(tr.mesh);
+      this.disposeObject3D(tr.mesh);
+    }
+    this.activeTreats = [];
+
+    this.navPath = [];
+    this.navKey = '';
+    this.navBlocker = null;
+    this.climbBox = null;
+    this.activeToyInstanceId = null;
+
+    if (this.aiState === 'sleeping') {
+      this.sleepPetCount = 0;
+      this.callbacks.onSleepChanged(false);
+    }
+    if (this.sicknessPhase === 'none' && this.aiState !== 'hug') {
+      this.aiState = 'idle';
+      this.aiTimer = 1.6;
+      this.hamsterPos.set(0.2, 0, 0.35);
+      this.hamsterYaw = 0.35;
+      this.hamster?.resetRelaxation();
+      this.hamster?.triggerHappyHop(0.75);
+      this.spawnParticles(0.2, 0.35, 0.35, 'sparkle', 5);
+    }
+
+    if (this.cameraMode === 'room') {
+      this.camGoalPos.set(7.8, 6.9, 7.8);
+      this.camGoalTarget.set(0, 0.55, 0);
+      this.cameraTransitionActive = true;
+    }
+  }
+
   public setWallpaper(wallpaperId: string): void {
-    const item = CATALOG_BY_ID[wallpaperId];
-    if (!item?.wallpaperStyle || !this.wallMat) return;
-    const nextTex = createWallpaperTexture(
-      item.wallpaperStyle,
-      this.maxAnisotropy,
-      this.qualityProfile.textureScale
-    );
-    this.currentWallpaperTex?.dispose();
-    this.currentWallpaperTex = nextTex;
-    this.wallMat.map = nextTex;
-    this.wallMat.needsUpdate = true;
+    this.roomShell?.setWallpaper(wallpaperId, this.maxAnisotropy);
   }
 
   public setFloor(floorId: string): void {
-    const item = CATALOG_BY_ID[floorId];
-    if (!item?.floorStyle || !this.floorMat) return;
-    const { map, bumpMap } = createFloorTextures(
-      item.floorStyle,
-      this.maxAnisotropy,
-      this.qualityProfile.textureScale,
-      this.qualityProfile.enableFloorBump
-    );
-    this.currentFloorMap?.dispose();
-    this.currentFloorBump?.dispose();
-    this.currentFloorMap = map;
-    this.currentFloorBump = bumpMap;
-    this.floorMat.map = map;
-    this.floorMat.bumpMap = bumpMap;
-    this.floorMat.bumpScale = bumpMap ? 0.014 : 0;
-    this.floorMat.roughness =
-      item.floorStyle === 'terracotta_tile' || item.floorStyle === 'tatami_weave' ? 0.84 : 0.66;
-    this.floorMat.needsUpdate = true;
+    this.roomShell?.setFloor(floorId, this.maxAnisotropy);
   }
 
   public setWallArt(wallArtId: string): void {
-    const item = CATALOG_BY_ID[wallArtId];
-    if (!item?.wallArtStyle || !this.wallArtMat) return;
-    const nextTex = createWallArtTexture(
-      item.wallArtStyle,
-      this.maxAnisotropy,
-      this.qualityProfile.textureScale
-    );
-    this.currentWallArtTex?.dispose();
-    this.currentWallArtTex = nextTex;
-    this.wallArtMat.map = nextTex;
-    this.wallArtMat.needsUpdate = true;
+    this.roomShell?.setWallArt(wallArtId, this.maxAnisotropy);
   }
 
   public getQualityInfo(): { activeTier: QualityTier; detectedTier: QualityTier } {
@@ -1486,6 +1291,8 @@ export class HamsterRoomEngine {
           tunnelWiggle: 0,
           seesawAngle: 0.14,
           seesawVel: 0,
+          doorOpen: false,
+          doorAngle: 0,
           ballPos: new THREE.Vector3(center.x, 0, center.z),
           ballVel: new THREE.Vector3(),
           lampGlow: item.lampOn ? lampIntensityFromStep(item.lampIntensityStep) : 0,
@@ -1963,6 +1770,13 @@ export class HamsterRoomEngine {
   private placeHamsterInWheel(wheel: PlacedSceneObject): void {
     const wp = wheel.build.group.position;
     const rotY = wheel.build.group.rotation.y;
+    if (wheel.build.carouselPlatter) {
+      const r = 0.24;
+      const a = wheel.build.carouselPlatter.rotation.y;
+      this.hamsterPos.set(wp.x + Math.cos(a) * r, 0.15, wp.z - Math.sin(a) * r);
+      this.hamsterYaw = a + Math.PI / 2;
+      return;
+    }
     // Wheel drum center sits at local (0, 0.88, 0.06) with inner track radius 0.735 -> floor y = 0.145
     const drumLocalZ = 0.06;
     const wx = wp.x + Math.sin(rotY) * drumLocalZ;
@@ -3057,6 +2871,10 @@ export class HamsterRoomEngine {
               this.callbacks.onLampUpdated?.(instId, nextOn, step, false);
               this.callbacks.onClickedLamp?.();
               this.triggerMeerkatAlert(obj.build.group.position, 1.75);
+            } else if (obj.build.hingedDoor) {
+              obj.doorOpen = !obj.doorOpen;
+              cozyAudio.playWoodTap(obj.doorOpen ? 1.35 : 0.95);
+              this.triggerMeerkatAlert(obj.build.group.position, 1.5);
             }
           }
         }
@@ -3523,15 +3341,24 @@ export class HamsterRoomEngine {
       (ceilingLightOn ? 0.22 : 0) + Math.min(0.24, activeLampEnergy * 0.16);
     this.scene.environmentIntensity = targetEnvIntensity + interiorLightBoost;
 
+    const isOutdoor = Boolean(this.roomShell?.outdoor);
+
     // 2. Sky Backdrop & Horizon Fog
-    _colA
-      .set('#E6E2D9')
-      .lerp(_colB.set('#CE9D7F'), duskMix)
-      .lerp(_colB.set('#0B101D'), nightMix);
+    if (isOutdoor) {
+      _colA
+        .set('#A9D8F5')
+        .lerp(_colB.set('#E59163'), duskMix)
+        .lerp(_colB.set('#0D162B'), nightMix);
+    } else {
+      _colA
+        .set('#E6E2D9')
+        .lerp(_colB.set('#CE9D7F'), duskMix)
+        .lerp(_colB.set('#0B101D'), nightMix);
+    }
     (this.scene.background as THREE.Color).copy(_colA);
     if (this.scene.fog) (this.scene.fog as THREE.FogExp2).color.copy(_colA);
 
-    // 3. Sweeping Sun / Moon Directional Key Light casting window shadows across the floor
+    // 3. Sweeping Sun / Moon Directional Key Light
     const sunElev = THREE.MathUtils.lerp(8.2, 3.2, duskMix);
     const sunSweepZ = THREE.MathUtils.lerp(-1.4, 4.4, THREE.MathUtils.clamp(p / 0.65, 0, 1));
     this.sunLight.position.set(
@@ -3544,71 +3371,77 @@ export class HamsterRoomEngine {
       .lerp(_colB.set('#FF8B42'), duskMix)
       .lerp(_colB.set('#446296'), nightMix);
     this.sunLight.color.copy(_colA);
-    this.sunLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(1.7, 1.5, duskMix),
-      0.12,
-      nightMix
-    );
+    this.sunLight.intensity = isOutdoor
+      ? THREE.MathUtils.lerp(THREE.MathUtils.lerp(2.05, 1.72, duskMix), 0.24, nightMix)
+      : THREE.MathUtils.lerp(THREE.MathUtils.lerp(1.7, 1.5, duskMix), 0.12, nightMix);
 
-    // 4. Sky-Colored Window Bounce SpotLight
-    _colA
-      .set('#DCEEFF')
-      .lerp(_colB.set('#FF9C54'), duskMix)
-      .lerp(_colB.set('#263B66'), nightMix);
-    this.windowBounceLight.color.copy(_colA);
-    this.windowBounceLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(2.5, 3.0, duskMix),
-      0.34,
-      nightMix
-    );
-    this.windowBounceLight.target.position.set(
-      THREE.MathUtils.lerp(0.8, 1.9, duskMix),
-      0.1,
-      THREE.MathUtils.lerp(-0.4, 0.9, duskMix)
-    );
+    // 4. Sky-Colored Window Bounce SpotLight (indoor rooms only)
+    if (isOutdoor) {
+      this.windowBounceLight.intensity = 0;
+    } else {
+      _colA
+        .set('#DCEEFF')
+        .lerp(_colB.set('#FF9C54'), duskMix)
+        .lerp(_colB.set('#263B66'), nightMix);
+      this.windowBounceLight.color.copy(_colA);
+      this.windowBounceLight.intensity = THREE.MathUtils.lerp(
+        THREE.MathUtils.lerp(2.5, 3.0, duskMix),
+        0.34,
+        nightMix
+      );
+      this.windowBounceLight.target.position.set(
+        THREE.MathUtils.lerp(0.8, 1.9, duskMix),
+        0.1,
+        THREE.MathUtils.lerp(-0.4, 0.9, duskMix)
+      );
+    }
 
-    // 5. Sky/Ground Hemisphere Fill (shifts dramatically to very dark night)
+    // 5. Sky/Ground Hemisphere Fill
     _colA
       .set('#CBE4FF')
       .lerp(_colB.set('#E89A6D'), duskMix)
       .lerp(_colB.set('#111A30'), nightMix);
     this.hemiLight.color.copy(_colA);
     _colA
-      .set('#B8906A')
-      .lerp(_colB.set('#7A4D38'), duskMix)
+      .set(isOutdoor ? '#789E5C' : '#B8906A')
+      .lerp(_colB.set(isOutdoor ? '#5D6E42' : '#7A4D38'), duskMix)
       .lerp(_colB.set('#0B0D14'), nightMix);
     this.hemiLight.groundColor.copy(_colA);
-    this.hemiLight.intensity = THREE.MathUtils.lerp(
-      THREE.MathUtils.lerp(0.55, 0.4, duskMix),
-      0.07,
-      nightMix
-    );
+    this.hemiLight.intensity = isOutdoor
+      ? THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.76, 0.52, duskMix), 0.16, nightMix)
+      : THREE.MathUtils.lerp(THREE.MathUtils.lerp(0.55, 0.4, duskMix), 0.07, nightMix);
 
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.2, 0.02, nightMix);
+    this.rimLight.intensity = THREE.MathUtils.lerp(isOutdoor ? 0.28 : 0.2, 0.04, nightMix);
 
     // 6. Exterior Window Sky Dome, Crescent Moon & Sweeping Sunbeam Shaft
     _colA
       .set('#8CC8F2')
       .lerp(_colB.set('#EA7E4B'), duskMix)
       .lerp(_colB.set('#0D1429'), nightMix);
-    this.windowSkyMat.color.copy(_colA);
-    this.windowStarGroup.visible = nightMix > 0.28;
+    if (this.roomShell?.windowSkyMat) {
+      this.roomShell.windowSkyMat.color.copy(_colA);
+    }
+    if (this.roomShell?.windowStarGroup) {
+      this.roomShell.windowStarGroup.visible = nightMix > 0.28;
+    }
 
-    const beamOp =
-      nightMix > 0.5
-        ? 0.045 * nightMix
-        : THREE.MathUtils.lerp(0.15, 0.24, duskMix) * (1 - nightMix * 0.7);
-    this.sunbeamMat.opacity = beamOp;
-    _colA
-      .set('#FFF5D4')
-      .lerp(_colB.set('#FFAD5E'), duskMix)
-      .lerp(_colB.set('#6E91CF'), nightMix);
-    this.sunbeamMat.color.copy(_colA);
-    this.sunbeamMesh.rotation.z = THREE.MathUtils.lerp(-0.62, -0.82, duskMix);
-    this.sunbeamMesh.position.x = THREE.MathUtils.lerp(-1.72, -1.45, duskMix);
+    if (this.roomShell?.sunbeam) {
+      const beamOp =
+        nightMix > 0.5
+          ? 0.045 * nightMix
+          : THREE.MathUtils.lerp(0.15, 0.24, duskMix) * (1 - nightMix * 0.7);
+      this.roomShell.sunbeam.mat.opacity = beamOp;
+      _colA
+        .set('#FFF5D4')
+        .lerp(_colB.set('#FFAD5E'), duskMix)
+        .lerp(_colB.set('#6E91CF'), nightMix);
+      this.roomShell.sunbeam.mat.color.copy(_colA);
+      this.roomShell.sunbeam.mesh.rotation.z = THREE.MathUtils.lerp(-0.62, -0.82, duskMix);
+      this.roomShell.sunbeam.mesh.position.x = THREE.MathUtils.lerp(-1.72, -1.45, duskMix);
+    }
 
-    // 8. Overhead Room Ceiling Light & Hug Mode Soft Studio Key
-    const targetCeiling = ceilingLightOn ? 6.2 : 0;
+    // 8. Overhead Room Ceiling Light (indoor rooms only) & Hug Mode Soft Studio Key
+    const targetCeiling = !isOutdoor && ceilingLightOn ? 6.2 : 0;
     this.ceilingCurrentGlow = THREE.MathUtils.damp(this.ceilingCurrentGlow, targetCeiling, 6, dt);
     this.ceilingLight.intensity = this.ceilingCurrentGlow;
 
@@ -3684,7 +3517,7 @@ export class HamsterRoomEngine {
 
   private updateInteractiveToys(dt: number): void {
     for (const entry of this.placedMap.values()) {
-      if (entry.build.wheelDrum) {
+      if (entry.build.wheelDrum || entry.build.carouselPlatter) {
         if (this.aiState === 'wheel_game') {
           const targetVel =
             this.wheelWipeoutPhase === 'rolling'
@@ -3700,7 +3533,22 @@ export class HamsterRoomEngine {
         } else {
           this.wheelAngularVel = THREE.MathUtils.damp(this.wheelAngularVel, 0, 2.8, dt);
         }
-        entry.build.wheelDrum.rotation.z -= this.wheelAngularVel * dt;
+        if (entry.build.wheelDrum) {
+          entry.build.wheelDrum.rotation.z -= this.wheelAngularVel * dt;
+        }
+        if (entry.build.carouselPlatter) {
+          entry.build.carouselPlatter.rotation.y -= this.wheelAngularVel * dt;
+        }
+      }
+
+      if (entry.build.hingedDoor) {
+        entry.doorAngle = THREE.MathUtils.damp(
+          entry.doorAngle,
+          entry.doorOpen ? 1.48 : 0,
+          10,
+          dt
+        );
+        entry.build.hingedDoor.rotation.y = entry.doorAngle;
       }
 
       if (entry.build.turntablePlatter) {
@@ -3726,7 +3574,7 @@ export class HamsterRoomEngine {
         entry.build.group.rotation.z = 0;
       }
 
-      if (entry.build.seesawPlank) {
+      if (entry.build.seesawPlank || entry.build.swingPendulum) {
         const distToHam = Math.hypot(
           this.hamsterPos.x - entry.build.group.position.x,
           this.hamsterPos.z - entry.build.group.position.z
@@ -3740,7 +3588,12 @@ export class HamsterRoomEngine {
         const acc = -16 * entry.seesawAngle - 3.2 * entry.seesawVel;
         entry.seesawVel += acc * dt;
         entry.seesawAngle = THREE.MathUtils.clamp(entry.seesawAngle + entry.seesawVel * dt, -0.34, 0.34);
-        entry.build.seesawPlank.rotation.z = entry.seesawAngle;
+        if (entry.build.seesawPlank) {
+          entry.build.seesawPlank.rotation.z = entry.seesawAngle;
+        }
+        if (entry.build.swingPendulum) {
+          entry.build.swingPendulum.rotation.x = entry.seesawAngle * 1.45;
+        }
       }
 
       if (entry.build.rollingBall) {
@@ -4326,23 +4179,33 @@ export class HamsterRoomEngine {
         const rotY = wheel.build.group.rotation.y;
         const cosY = Math.cos(rotY);
         const sinY = Math.sin(rotY);
-        const r = 0.66;
-        const lx = r * Math.cos(this.wheelRollAngle);
-        const ly = 0.88 + r * Math.sin(this.wheelRollAngle);
-        const lz = 0.06 + Math.min(0.22, this.wheelWipeoutTimer * 0.16);
 
-        this.hamsterPos.set(
-          wp.x + lx * cosY + lz * sinY,
-          ly,
-          wp.z - lx * sinY + lz * cosY
-        );
-        this.hamster.root.position.copy(this.hamsterPos);
+        if (wheel.build.carouselPlatter) {
+          const r = 0.24;
+          const ox = r * Math.cos(this.wheelRollAngle);
+          const oz = r * Math.sin(this.wheelRollAngle);
+          this.hamsterPos.set(wp.x + ox, 0.15, wp.z + oz);
+          this.hamster.root.position.copy(this.hamsterPos);
+          this.hamster.root.rotation.set(0, -this.wheelRollAngle, 0);
+        } else {
+          const r = 0.66;
+          const lx = r * Math.cos(this.wheelRollAngle);
+          const ly = 0.88 + r * Math.sin(this.wheelRollAngle);
+          const lz = 0.06 + Math.min(0.22, this.wheelWipeoutTimer * 0.16);
 
-        const deltaAngle = this.wheelRollAngle + Math.PI / 2;
-        _quat.setFromAxisAngle(_axis.set(0, 1, 0), rotY);
-        _quat2.setFromAxisAngle(_axis.set(0, 0, 1), deltaAngle);
-        _quat3.setFromAxisAngle(_axis.set(0, 1, 0), Math.PI / 2);
-        this.hamster.root.quaternion.copy(_quat).multiply(_quat2).multiply(_quat3);
+          this.hamsterPos.set(
+            wp.x + lx * cosY + lz * sinY,
+            ly,
+            wp.z - lx * sinY + lz * cosY
+          );
+          this.hamster.root.position.copy(this.hamsterPos);
+
+          const deltaAngle = this.wheelRollAngle + Math.PI / 2;
+          _quat.setFromAxisAngle(_axis.set(0, 1, 0), rotY);
+          _quat2.setFromAxisAngle(_axis.set(0, 0, 1), deltaAngle);
+          _quat3.setFromAxisAngle(_axis.set(0, 1, 0), Math.PI / 2);
+          this.hamster.root.quaternion.copy(_quat).multiply(_quat2).multiply(_quat3);
+        }
 
         if (Math.random() < 0.25) {
           this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y, this.hamsterPos.z, 'sparkle', 1);
@@ -5227,14 +5090,19 @@ export class HamsterRoomEngine {
         this.hamsterPose = 'walk';
         if (reached || Math.hypot(this.hamsterPos.x - pp.x, this.hamsterPos.z - pp.z) < 0.62) {
           this.activeToyInstanceId = perch.data.instanceId;
-          const perchY = perch.data.itemId === 'wooden_loft' ? 0.62 : 0.36;
-          this.hamsterPos.set(pp.x, perchY, pp.z);
-          this.hamsterYaw = perch.build.group.rotation.y;
+          const perchY =
+            perch.build.perchHeight ?? (perch.data.itemId === 'wooden_loft' ? 0.62 : 0.36);
+          const rotY = perch.build.group.rotation.y;
+          const offX = perch.build.perchOffsetX ?? 0;
+          const px = pp.x + Math.cos(rotY) * offX;
+          const pz = pp.z - Math.sin(rotY) * offX;
+          this.hamsterPos.set(px, perchY, pz);
+          this.hamsterYaw = rotY;
           this.hamster.triggerHappyHop(0.7);
           this.aiState = 'perching';
           this.aiTimer = 4.2 + Math.random() * 2.0;
           cozyAudio.playHappyChirp(2);
-          this.spawnParticles(pp.x, perchY + 0.35, pp.z, 'sparkle', 3);
+          this.spawnParticles(px, perchY + 0.35, pz, 'sparkle', 3);
         }
       }
     } else if (this.aiState === 'perching') {
@@ -6086,10 +5954,7 @@ export class HamsterRoomEngine {
       this.disposeObject3D(this.ambulance.root);
       this.ambulance = null;
     }
-    this.currentWallpaperTex?.dispose();
-    this.currentFloorMap?.dispose();
-    this.currentFloorBump?.dispose();
-    this.currentWallArtTex?.dispose();
+    this.roomShell?.dispose();
     this.shadowTex?.dispose();
     this.envRenderTarget?.dispose();
     this.envRenderTarget = null;

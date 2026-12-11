@@ -107,6 +107,30 @@ export const PROP_HITBOX_SPECS: Record<string, PropHitboxSpec> = {
   kaykit_treat_jar: { width: 0.54, height: 0.68, depth: 0.54, solid: true },
   kaykit_cafe_table: { width: 0.88, height: 0.94, depth: 0.88, solid: true },
   kaykit_kitchen_stool: { width: 0.62, height: 0.48, depth: 0.62, solid: true },
+
+  // Kitchen Room Props
+  mini_fridge: { width: 0.78, height: 1.18, depth: 0.76, solid: true },
+  toy_stove: { width: 0.82, height: 0.96, depth: 0.78, solid: true },
+  counter_sink: { width: 1.78, height: 0.96, depth: 0.8, solid: true },
+  teacup_hideout: { width: 0.88, height: 0.66, depth: 0.88, solid: true },
+  fruit_bowl_table: { width: 0.76, height: 0.56, depth: 0.76, solid: true },
+  rolling_pin_chew: { width: 0.68, height: 0.36, depth: 0.48, solid: true },
+
+  // Playground Room Props
+  mini_slide: { width: 1.74, height: 1.04, depth: 0.76, solid: true },
+  swing_set: { width: 1.76, height: 1.24, depth: 0.84, solid: true },
+  sandbox: { width: 1.82, height: 0.34, depth: 1.82, solid: true },
+  merry_go_round: { width: 0.86, height: 0.52, depth: 0.86, solid: true },
+  hopscotch_mat: { width: 0.92, height: 0.06, depth: 1.88, solid: false },
+  park_bench: { width: 1.72, height: 0.76, depth: 0.76, solid: true },
+
+  // Classroom Room Props
+  school_desk: { width: 0.84, height: 0.68, depth: 0.76, solid: true },
+  easel_chalkboard: { width: 0.8, height: 1.26, depth: 0.66, solid: true },
+  spinning_globe: { width: 0.46, height: 0.46, depth: 0.46, solid: false },
+  pencil_cup_hideout: { width: 0.86, height: 0.92, depth: 0.86, solid: true },
+  book_stack_stairs: { width: 0.82, height: 0.64, depth: 0.82, solid: true },
+  abacus: { width: 0.78, height: 0.82, depth: 0.44, solid: true },
 };
 
 /**
