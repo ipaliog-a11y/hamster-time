@@ -1,15 +1,101 @@
 import { STARTER_PLACED_ITEMS } from './catalog';
+import {
+  GYM_MAX_PIECES,
+  GYM_MAX_SAVED_TRACKS,
+  canPlaceGymPiece,
+  createStarterGymTrack,
+  isValidGymPieceId,
+  isValidRotation,
+} from './gymTrack';
 import { sanitizeUnlockedMoments } from './moments';
 import {
   ROOM_SPECS,
   ROOM_UNLOCK_DAYS,
   allRoomsUnlocked,
+  canTravelToRoom,
   isValidRoomId,
   sanitizeUnlockedRooms,
 } from './rooms';
-import { GameSaveData, PlacedItem, RoomId, RoomLayout } from './types';
+import {
+  GameSaveData,
+  GymTrackPiece,
+  PlacedItem,
+  RoomId,
+  RoomLayout,
+  SavedGymTrack,
+} from './types';
 
 const STORAGE_KEY = 'nibbles_and_nook_save_v1';
+
+export function sanitizeGymTrackPieces(raw: unknown): GymTrackPiece[] {
+  if (!Array.isArray(raw)) return [];
+  const accepted: GymTrackPiece[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length && accepted.length < GYM_MAX_PIECES; i++) {
+    const item = raw[i];
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Partial<GymTrackPiece>;
+    if (!isValidGymPieceId(p.pieceId)) continue;
+    if (
+      typeof p.x !== 'number' ||
+      typeof p.y !== 'number' ||
+      typeof p.z !== 'number' ||
+      !Number.isInteger(p.x) ||
+      !Number.isInteger(p.y) ||
+      !Number.isInteger(p.z)
+    ) {
+      continue;
+    }
+    const rotation = isValidRotation(p.rotation) ? p.rotation : 0;
+    const id =
+      typeof p.id === 'string' && p.id.trim().length > 0 && !seenIds.has(p.id)
+        ? p.id
+        : `gym_p_${i}_${p.x}_${p.y}_${p.z}`;
+    const candidate: GymTrackPiece = {
+      id,
+      pieceId: p.pieceId,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      rotation,
+    };
+    if (!canPlaceGymPiece(accepted, candidate)) continue;
+    seenIds.add(id);
+    accepted.push(candidate);
+  }
+  return accepted;
+}
+
+export function sanitizeSavedGymTracks(raw: unknown): SavedGymTrack[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SavedGymTrack[] = [];
+  const seenIds = new Set<string>();
+  for (let i = 0; i < raw.length && out.length < GYM_MAX_SAVED_TRACKS; i++) {
+    const entry = raw[i];
+    if (!entry || typeof entry !== 'object') continue;
+    const t = entry as Partial<SavedGymTrack>;
+    const id =
+      typeof t.id === 'string' && t.id.trim().length > 0 && !seenIds.has(t.id)
+        ? t.id
+        : `track_${i}`;
+    const name =
+      typeof t.name === 'string' && t.name.trim().length > 0
+        ? t.name.trim().slice(0, 32)
+        : `Track ${i + 1}`;
+    const pieces = sanitizeGymTrackPieces(t.pieces);
+    const updatedAtMs =
+      typeof t.updatedAtMs === 'number' && Number.isFinite(t.updatedAtMs)
+        ? t.updatedAtMs
+        : Date.now();
+    const bestTimeSec =
+      typeof t.bestTimeSec === 'number' && Number.isFinite(t.bestTimeSec) && t.bestTimeSec > 0
+        ? t.bestTimeSec
+        : undefined;
+    seenIds.add(id);
+    out.push({ id, name, pieces, updatedAtMs, ...(bestTimeSec !== undefined ? { bestTimeSec } : {}) });
+  }
+  return out;
+}
 
 function sanitizePlacedList(rawPlaced: PlacedItem[]): PlacedItem[] {
   // Safely clamp any existing placed cedar_wheel (now 2x1) inside the 6x6 grid
@@ -34,7 +120,7 @@ function sanitizeRoomLayouts(
   const rec = rawLayouts as Record<string, unknown>;
   const out: Partial<Record<RoomId, RoomLayout>> = {};
   for (const [key, val] of Object.entries(rec)) {
-    if (!isValidRoomId(key) || key === currentRoom) continue;
+    if (!isValidRoomId(key) || key === currentRoom || ROOM_SPECS[key].isGym) continue;
     if (!val || typeof val !== 'object') continue;
     const layout = val as Partial<RoomLayout>;
     if (!Array.isArray(layout.placedItems)) continue;
@@ -107,6 +193,9 @@ export function createDefaultSave(): GameSaveData {
     unlockedRooms: ['bedroom'],
     daysInNewestRoom: 0,
     roomLayouts: {},
+    gymActiveTrack: createStarterGymTrack(),
+    gymSavedTracks: [],
+    gymActiveSavedTrackId: null,
   };
 }
 
@@ -153,7 +242,7 @@ export function loadGameSave(): GameSaveData {
 
     const unlockedRooms = sanitizeUnlockedRooms(parsed.unlockedRooms);
     const currentRoom: RoomId =
-      isValidRoomId(parsed.currentRoom) && unlockedRooms.includes(parsed.currentRoom)
+      isValidRoomId(parsed.currentRoom) && canTravelToRoom(parsed.currentRoom, unlockedRooms)
         ? parsed.currentRoom
         : 'bedroom';
 
@@ -253,13 +342,26 @@ export function loadGameSave(): GameSaveData {
       ownedWallArt: Array.isArray(parsed.ownedWallArt)
         ? Array.from(new Set(['art_sun_hills', ...parsed.ownedWallArt]))
         : fallback.ownedWallArt,
-      placedItems: sanitizedPlaced,
+      placedItems: ROOM_SPECS[currentRoom].isGym ? [] : sanitizedPlaced,
       unlockedMoments: sanitizeUnlockedMoments(parsed.unlockedMoments),
       currentRoom,
       unlockedRooms,
       daysInNewestRoom,
       roomLayouts: sanitizeRoomLayouts(parsed.roomLayouts, currentRoom),
+      gymActiveTrack: Array.isArray(parsed.gymActiveTrack)
+        ? sanitizeGymTrackPieces(parsed.gymActiveTrack)
+        : fallback.gymActiveTrack,
+      gymSavedTracks: sanitizeSavedGymTracks(parsed.gymSavedTracks),
+      gymActiveSavedTrackId:
+        typeof parsed.gymActiveSavedTrackId === 'string' ? parsed.gymActiveSavedTrackId : null,
     };
+
+    if (
+      result.gymActiveSavedTrackId &&
+      !result.gymSavedTracks.some((t) => t.id === result.gymActiveSavedTrackId)
+    ) {
+      result.gymActiveSavedTrackId = null;
+    }
 
     if (import.meta.env.DEV && typeof window !== 'undefined' && window.location?.search) {
       const params = new URLSearchParams(window.location.search);
@@ -281,13 +383,17 @@ export function loadGameSave(): GameSaveData {
           result.daysInNewestRoom = Math.max(0, Math.min(ROOM_UNLOCK_DAYS, n));
         }
       }
-      if (isValidRoomId(devRoom) && result.unlockedRooms.includes(devRoom)) {
+      if (isValidRoomId(devRoom) && canTravelToRoom(devRoom, result.unlockedRooms)) {
         const spec = ROOM_SPECS[devRoom];
         result.currentRoom = devRoom;
-        result.activeWallpaper = spec.defaultWallpaper;
-        result.activeFloor = spec.defaultFloor;
-        result.activeWallArt = spec.defaultWallArt;
-        result.placedItems = spec.starterLayout.map((p) => ({ ...p }));
+        if (!spec.isGym) {
+          result.activeWallpaper = spec.defaultWallpaper;
+          result.activeFloor = spec.defaultFloor;
+          result.activeWallArt = spec.defaultWallArt;
+          result.placedItems = spec.starterLayout.map((p) => ({ ...p }));
+        } else {
+          result.placedItems = [];
+        }
       }
     }
 

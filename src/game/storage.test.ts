@@ -168,6 +168,36 @@ describe('storage persistence & migration', () => {
     expect(loaded.roomLayouts.bedroom).toBeUndefined();
     expect((loaded.roomLayouts as Record<string, unknown>).invalid_room).toBeUndefined();
   });
+
+  it('persists and sanitizes Gym active track and saved tracks cleanly', () => {
+    const store = installMockStorage();
+    const base = createDefaultSave();
+    base.currentRoom = 'gym';
+    base.gymSavedTracks = [
+      {
+        id: 'my_track_1',
+        name: 'Sky Spiral',
+        updatedAtMs: 1700000000000,
+        bestTimeSec: 6.42,
+        pieces: [
+          { id: 's', pieceId: 'start_gate', x: 2, y: 0, z: 2, rotation: 0 },
+          { id: 'f', pieceId: 'finish_arch', x: 2, y: 0, z: 3, rotation: 0 },
+        ],
+      },
+    ];
+    base.gymActiveSavedTrackId = 'my_track_1';
+    saveGameData(base);
+
+    const loaded = loadGameSave();
+    expect(loaded.currentRoom).toBe('gym');
+    expect(loaded.placedItems).toEqual([]);
+    expect(loaded.gymSavedTracks).toHaveLength(1);
+    expect(loaded.gymSavedTracks[0].name).toBe('Sky Spiral');
+    expect(loaded.gymSavedTracks[0].bestTimeSec).toBe(6.42);
+    expect(loaded.gymActiveSavedTrackId).toBe('my_track_1');
+    expect(loaded.gymActiveTrack.length).toBeGreaterThan(0);
+    expect(store.size).toBe(1);
+  });
 });
 
 

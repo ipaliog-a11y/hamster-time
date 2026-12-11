@@ -246,7 +246,214 @@ function buildIndoorWindowAndWalls(
   };
 }
 
+function createGymCourtTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const size = 1024;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Warm maple/birch athletic court base
+  ctx.fillStyle = '#E6D4B8';
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle plank striping
+  const plankCount = 40;
+  const plankH = size / plankCount;
+  for (let i = 0; i < plankCount; i++) {
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(176, 134, 86, 0.08)' : 'rgba(255, 250, 240, 0.07)';
+    ctx.fillRect(0, i * plankH, size, plankH);
+  }
+
+  // Painted outer court border
+  ctx.strokeStyle = '#4A7C59';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(24, 24, size - 48, size - 48);
+
+  // Subtle 10x10 tile alignment lines
+  const step = size / 10;
+  ctx.strokeStyle = 'rgba(120, 96, 72, 0.14)';
+  ctx.lineWidth = 2;
+  for (let i = 1; i < 10; i++) {
+    const p = i * step;
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, size);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, p);
+    ctx.lineTo(size, p);
+    ctx.stroke();
+  }
+
+  // Center agility circle
+  ctx.strokeStyle = 'rgba(201, 122, 43, 0.28)';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, size * 0.16, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  return tex;
+}
+
+function createGymBannerTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#2C3D34';
+  ctx.fillRect(0, 0, 1024, 256);
+
+  ctx.strokeStyle = '#E8B23A';
+  ctx.lineWidth = 12;
+  ctx.strokeRect(14, 14, 996, 228);
+
+  ctx.fillStyle = '#FAF3E0';
+  ctx.font = 'bold 82px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('HAMSTER GYM', 512, 114);
+
+  ctx.fillStyle = '#F2C14E';
+  ctx.font = '600 34px system-ui, -apple-system, sans-serif';
+  ctx.fillText('3D OBSTACLE TRACK ARENA', 512, 188);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, maxAnisotropy);
+  return tex;
+}
+
+function buildGymShell(maxAnisotropy: number): RoomShell {
+  const roomGroup = new THREE.Group();
+  roomGroup.name = 'RoomShell_gym';
+
+  const floorSize = 10;
+  const half = floorSize / 2;
+  const wallHeight = 5.5;
+  const wallThick = 0.28;
+
+  const extraTextures: THREE.Texture[] = [];
+  const courtTex = createGymCourtTexture(maxAnisotropy);
+  extraTextures.push(courtTex);
+
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: courtTex,
+    roughness: 0.52,
+    metalness: 0.04,
+  });
+
+  const floor = new THREE.Mesh(new THREE.BoxGeometry(floorSize, 0.28, floorSize), floorMat);
+  floor.position.set(0, -0.14, 0);
+  floor.receiveShadow = true;
+  roomGroup.add(floor);
+
+  const plinthMat = new THREE.MeshStandardMaterial({ color: '#4A5D51', roughness: 0.72 });
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(floorSize + 0.56, 0.4, floorSize + 0.56),
+    plinthMat
+  );
+  plinth.position.set(-0.08, -0.44, -0.08);
+  plinth.receiveShadow = true;
+  roomGroup.add(plinth);
+
+  const upperWallMat = new THREE.MeshStandardMaterial({ color: '#F3ECE0', roughness: 0.85 });
+  const lowerPadMat = new THREE.MeshStandardMaterial({ color: '#5A8568', roughness: 0.78 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#D6B892', roughness: 0.58 });
+  const extMat = new THREE.MeshStandardMaterial({ color: '#C5B8A5', roughness: 0.88 });
+
+  // Back wall (-Z)
+  const backWall = new THREE.Mesh(
+    new THREE.BoxGeometry(floorSize + wallThick, wallHeight, wallThick),
+    [extMat, extMat, extMat, extMat, upperWallMat, extMat]
+  );
+  backWall.position.set(-wallThick * 0.5, wallHeight * 0.5, -half - wallThick * 0.5);
+  backWall.receiveShadow = true;
+  roomGroup.add(backWall);
+
+  // Left wall (-X)
+  const leftWall = new THREE.Mesh(
+    new THREE.BoxGeometry(wallThick, wallHeight, floorSize),
+    [upperWallMat, extMat, extMat, extMat, extMat, extMat]
+  );
+  leftWall.position.set(-half - wallThick * 0.5, wallHeight * 0.5, 0);
+  leftWall.receiveShadow = true;
+  roomGroup.add(leftWall);
+
+  // Padded gym wainscoting along lower 1.4u of both walls
+  const backPad = new THREE.Mesh(new THREE.BoxGeometry(floorSize, 1.4, 0.08), lowerPadMat);
+  backPad.position.set(0, 0.7, -half + 0.04);
+  backPad.receiveShadow = true;
+  roomGroup.add(backPad);
+
+  const leftPad = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.4, floorSize), lowerPadMat);
+  leftPad.position.set(-half + 0.04, 0.7, 0);
+  leftPad.receiveShadow = true;
+  roomGroup.add(leftPad);
+
+  // Wood chair rail & crown molding
+  const backRail = new THREE.Mesh(new THREE.BoxGeometry(floorSize, 0.1, 0.12), trimMat);
+  backRail.position.set(0, 1.44, -half + 0.05);
+  roomGroup.add(backRail);
+
+  const leftRail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, floorSize), trimMat);
+  leftRail.position.set(-half + 0.05, 1.44, 0);
+  roomGroup.add(leftRail);
+
+  // "HAMSTER GYM" scoreboard banner on back wall
+  const bannerTex = createGymBannerTexture(maxAnisotropy);
+  extraTextures.push(bannerTex);
+  const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.45 });
+  const banner = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 1.05), bannerMat);
+  banner.position.set(0.2, 4.35, -half + 0.04);
+  roomGroup.add(banner);
+
+  // Clerestory bright windows along upper left wall
+  const windowSkyMat = new THREE.MeshBasicMaterial({ color: '#B7DCF5' });
+  for (const wz of [-2.8, 0, 2.8]) {
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.15, 2.05), trimMat);
+    winFrame.position.set(-half + 0.03, 4.25, wz);
+    roomGroup.add(winFrame);
+
+    const pane = new THREE.Mesh(new THREE.PlaneGeometry(1.86, 0.96), windowSkyMat);
+    pane.rotation.y = Math.PI / 2;
+    pane.position.set(-half + 0.09, 4.25, wz);
+    roomGroup.add(pane);
+  }
+
+  return {
+    room: 'gym',
+    group: roomGroup,
+    floorMat,
+    wallMat: upperWallMat,
+    windowSkyMat,
+    outdoor: false,
+    setWallpaper: () => {},
+    setFloor: () => {},
+    setWallArt: () => {},
+    dispose: () => {
+      extraTextures.forEach((t) => t.dispose());
+      roomGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          mats.forEach((mat) => mat?.dispose());
+        }
+      });
+    },
+  };
+}
+
 export function buildRoomShell(room: RoomId, opts: RoomShellOptions): RoomShell {
+  if (room === 'gym') {
+    return buildGymShell(opts.maxAnisotropy);
+  }
+
   const roomGroup = new THREE.Group();
   roomGroup.name = `RoomShell_${room}`;
 

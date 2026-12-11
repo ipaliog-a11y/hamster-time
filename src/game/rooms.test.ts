@@ -178,4 +178,27 @@ describe('room travel & per-room layout preservation', () => {
     expect(save.activeFloor).toBe('fl_terracotta_tile');
     expect(save.placedItems.some((p) => p.instanceId === 'kitchen_stove_1')).toBe(true);
   });
+
+  it('allows traveling to Hamster Gym from Day 1 without disturbing bedroom layout or progression', () => {
+    let save = createDefaultSave();
+    expect(save.unlockedRooms).toEqual(['bedroom']);
+    const originalCount = save.placedItems.length;
+
+    // Travel immediately to Gym
+    save = travelToRoom(save, 'gym');
+    expect(save.currentRoom).toBe('gym');
+    expect(save.placedItems).toEqual([]);
+    expect(save.roomLayouts.bedroom?.placedItems.length).toBe(originalCount);
+
+    // Room progression does not advance while in Gym
+    const prog = advanceRoomProgress(save, 5);
+    expect(prog.daysInNewestRoom).toBe(0);
+    expect(prog.unlockedRooms).toEqual(['bedroom']);
+
+    // Travel back to Bedroom -> exact layout restored and gym not stashed in roomLayouts
+    save = travelToRoom(save, 'bedroom');
+    expect(save.currentRoom).toBe('bedroom');
+    expect(save.placedItems.length).toBe(originalCount);
+    expect(save.roomLayouts.gym).toBeUndefined();
+  });
 });

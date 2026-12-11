@@ -73,6 +73,29 @@ import {
   resolveQualityTier,
 } from './performance';
 import { RoomShell, buildRoomShell } from './roomShells';
+import {
+  GYM_GRID_X,
+  GYM_GRID_Y,
+  GYM_GRID_Z,
+  GYM_PIECES_BY_ID,
+  GymWaypoint,
+  WorldPort,
+  canPlaceGymPiece,
+  computePortSnapPlacement,
+  getOpenPorts,
+  gymVoxelToWorld,
+} from '../game/gymTrack';
+import {
+  GymPieceId,
+  GymRunState,
+  GymTrackEffect,
+  GymTrackPiece,
+} from '../game/types';
+import {
+  GymPieceMeshBuild,
+  buildAutoSupportStilts,
+  buildGymPieceMesh,
+} from './gymModels';
 import { createSoftShadowTexture } from './textures';
 
 export interface RoomEngineCallbacks {
@@ -142,6 +165,24 @@ export interface RoomEngineCallbacks {
     detectedTier: QualityTier,
     autoDowngraded: boolean
   ) => void;
+  onGymPiecePlaceCommit?: (
+    pieceId: GymPieceId,
+    x: number,
+    y: number,
+    z: number,
+    rotation: 0 | 90 | 180 | 270,
+    movingId: string | null
+  ) => void;
+  onGymPieceSelect?: (piece: GymTrackPiece | null) => void;
+  onGymHoverChange?: (info: {
+    x: number;
+    y: number;
+    z: number;
+    valid: boolean;
+    snapped: boolean;
+  } | null) => void;
+  onGymRunUpdate?: (state: GymRunState) => void;
+  onGymRunFinished?: (elapsedSec: number, coinsEarned: number) => void;
 }
 
 interface ForageSpawn {
@@ -515,6 +556,47 @@ export class HamsterRoomEngine {
   private camGoalPos = new THREE.Vector3(7.8, 6.9, 7.8);
   private camGoalTarget = new THREE.Vector3(0, 0.55, 0);
 
+  // ==================== GYM 3D TRACK BUILDER & RUNNER STATE ====================
+  private gymGroup = new THREE.Group();
+  private gymPiecesGroup = new THREE.Group();
+  private gymSupportsGroup = new THREE.Group();
+  private gymGridGroup = new THREE.Group();
+  private gymPortRingsGroup = new THREE.Group();
+  private gymSelectionRing!: THREE.Mesh;
+  private gymGhostGroup: THREE.Group | null = null;
+  private gymGhostBox!: THREE.Mesh;
+  private gymGhostBoxMat!: THREE.MeshBasicMaterial;
+  private gymTrackPieces: GymTrackPiece[] = [];
+  private gymPieceMap = new Map<string, { data: GymTrackPiece; build: GymPieceMeshBuild }>();
+  private gymPieceHitBoxes: THREE.Mesh[] = [];
+  private gymPortHitMeshes: THREE.Mesh[] = [];
+  private gymOpenPorts: WorldPort[] = [];
+  private gymBuildLayer = 0; // 0..4
+  private gymPlacingPieceId: GymPieceId | null = null;
+  private gymPlacingRotation: 0 | 90 | 180 | 270 = 0;
+  private gymMovingPieceId: string | null = null;
+  private gymSelectedPieceId: string | null = null;
+  private gymHoverX = 4;
+  private gymHoverY = 0;
+  private gymHoverZ = 4;
+  private gymHoverRotation: 0 | 90 | 180 | 270 = 0;
+  private gymHoverValid = false;
+  private gymHoverSnapped = false;
+  private gymBuildPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+  // Gym Runner State
+  private gymRunWaypoints: GymWaypoint[] = [];
+  private gymRunTotalLength = 0;
+  private gymRunDist = 0;
+  private gymRunElapsed = 0;
+  private gymRunSpinPause = 0;
+  private gymRunLastSpunPieceId: string | null = null;
+  private gymRunRewardCoins = 0;
+  private gymRunFinished = false;
+  private gymRunActiveEffect: GymTrackEffect = 'none';
+  private gymRunLastEmitAt = 0;
+  private gymRunSparkleAccum = 0;
+
   constructor(
     container: HTMLElement,
     initialBreed: HamsterBreedId,
@@ -549,6 +631,7 @@ export class HamsterRoomEngine {
     this.installRoomShell(initialRoom, initialWallpaper, initialFloor, initialWallArt);
     this.initParticleGeometries();
     this.initGridOverlay();
+    this.initGymOverlay();
 
     this.hamster = new ProceduralHamster(
       initialBreed,
@@ -566,7 +649,12 @@ export class HamsterRoomEngine {
     this.scene.add(this.houseStashGroup);
     this.scene.add(this.ignoredFoodGroup);
     this.scene.add(this.bedDirtGroup);
+    this.scene.add(this.gymGroup);
     this.syncPlacedItems(initialPlaced);
+
+    if (initialRoom === 'gym') {
+      this.enterGymVisualMode();
+    }
 
     this.bindEvents();
     this.onResize();
@@ -724,6 +812,7 @@ export class HamsterRoomEngine {
   }
 
   private applyRoomOrbitLimits(): void {
+    this.controls.enablePan = false;
     this.controls.minDistance = 4.2;
     this.controls.maxDistance = 26;
     this.controls.minAzimuthAngle = -Infinity;
@@ -732,7 +821,18 @@ export class HamsterRoomEngine {
     this.controls.maxPolarAngle = 1.5;
   }
 
+  private applyGymOrbitLimits(): void {
+    this.controls.enablePan = true;
+    this.controls.minDistance = 4.5;
+    this.controls.maxDistance = 28;
+    this.controls.minAzimuthAngle = -Infinity;
+    this.controls.maxAzimuthAngle = Infinity;
+    this.controls.minPolarAngle = 0.16;
+    this.controls.maxPolarAngle = 1.52;
+  }
+
   private applyHugOrbitLimits(): void {
+    this.controls.enablePan = false;
     this.controls.minDistance = 0.95;
     this.controls.maxDistance = 2.65;
     // Full 360-degree inspection rotation around the cradled hamster!
@@ -811,6 +911,146 @@ export class HamsterRoomEngine {
     this.scene.add(this.gridOverlayGroup);
   }
 
+  private initGymOverlay(): void {
+    this.gymGroup.visible = false;
+    this.gymGroup.add(this.gymPiecesGroup);
+    this.gymGroup.add(this.gymSupportsGroup);
+    this.gymGroup.add(this.gymGridGroup);
+    this.gymGroup.add(this.gymPortRingsGroup);
+
+    // 10x10 moveable 3D build-layer grid
+    const halfX = GYM_GRID_X / 2;
+    const halfZ = GYM_GRID_Z / 2;
+    const pts: THREE.Vector3[] = [];
+    for (let i = 0; i <= GYM_GRID_X; i++) {
+      const px = -halfX + i;
+      pts.push(new THREE.Vector3(px, 0.02, -halfZ));
+      pts.push(new THREE.Vector3(px, 0.02, halfZ));
+    }
+    for (let j = 0; j <= GYM_GRID_Z; j++) {
+      const pz = -halfZ + j;
+      pts.push(new THREE.Vector3(-halfX, 0.02, pz));
+      pts.push(new THREE.Vector3(halfX, 0.02, pz));
+    }
+    const lines = new THREE.LineSegments(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({
+        color: '#3B6E4E',
+        transparent: true,
+        opacity: 0.38,
+      })
+    );
+    this.gymGridGroup.add(lines);
+
+    // Translucent build-layer sheet (subtle hint when elevated above Y=0)
+    const layerSheet = new THREE.Mesh(
+      new THREE.PlaneGeometry(GYM_GRID_X, GYM_GRID_Z),
+      new THREE.MeshBasicMaterial({
+        color: '#6BB88A',
+        transparent: true,
+        opacity: 0.07,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    layerSheet.rotation.x = -Math.PI / 2;
+    layerSheet.position.y = 0.015;
+    layerSheet.name = 'gymLayerSheet';
+    this.gymGridGroup.add(layerSheet);
+
+    // 3D voxel footprint highlight box for ghost placement
+    this.gymGhostBoxMat = new THREE.MeshBasicMaterial({
+      color: '#4A7C59',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    this.gymGhostBox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.96, 0.96, 0.96),
+      this.gymGhostBoxMat
+    );
+    this.gymGhostBox.visible = false;
+    this.gymGroup.add(this.gymGhostBox);
+
+    // Selected piece highlight ring
+    this.gymSelectionRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.52, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#E08B2B',
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    this.gymSelectionRing.rotation.x = -Math.PI / 2;
+    this.gymSelectionRing.visible = false;
+    this.gymGroup.add(this.gymSelectionRing);
+  }
+
+  private enterGymVisualMode(): void {
+    this.gymGroup.visible = true;
+    this.furnitureGroup.visible = false;
+    this.forageGroup.visible = false;
+    this.houseStashGroup.visible = false;
+    this.ignoredFoodGroup.visible = false;
+    this.bedDirtGroup.visible = false;
+    this.gridOverlayGroup.visible = false;
+    this.interactionMode = 'gym_build';
+
+    this.applyGymOrbitLimits();
+    this.sunLight.shadow.camera.left = -8;
+    this.sunLight.shadow.camera.right = 8;
+    this.sunLight.shadow.camera.top = 8;
+    this.sunLight.shadow.camera.bottom = -8;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.renderer.shadowMap.needsUpdate = true;
+
+    this.camGoalPos.set(11.8, 9.4, 11.8);
+    this.camGoalTarget.set(0, 1.35, 0);
+    this.cameraTransitionActive = true;
+    this.positionHamsterAtGymStart();
+  }
+
+  private exitGymVisualMode(): void {
+    this.stopGymRun();
+    this.clearGymGhost();
+    this.gymPlacingPieceId = null;
+    this.gymMovingPieceId = null;
+    this.gymSelectedPieceId = null;
+    this.gymSelectionRing.visible = false;
+    this.gymGroup.visible = false;
+
+    this.furnitureGroup.visible = true;
+    this.forageGroup.visible = true;
+    this.houseStashGroup.visible = true;
+    this.ignoredFoodGroup.visible = true;
+    this.bedDirtGroup.visible = true;
+
+    this.applyRoomOrbitLimits();
+    this.sunLight.shadow.camera.left = -5.4;
+    this.sunLight.shadow.camera.right = 5.4;
+    this.sunLight.shadow.camera.top = 5.4;
+    this.sunLight.shadow.camera.bottom = -5.4;
+    this.sunLight.shadow.camera.updateProjectionMatrix();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private positionHamsterAtGymStart(): void {
+    const start = this.gymTrackPieces.find((p) => p.pieceId === 'start_gate');
+    if (start) {
+      const w = gymVoxelToWorld(start.x, start.y, start.z);
+      this.hamsterPos.set(w.x, w.y + 0.25, w.z);
+      this.hamsterYaw = THREE.MathUtils.degToRad(start.rotation);
+    } else {
+      this.hamsterPos.set(0, 0, 0);
+      this.hamsterYaw = 0;
+    }
+    if (this.hamster) {
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+    }
+  }
+
   // ==================== PUBLIC API FOR REACT ====================
 
   public setBreed(breedId: HamsterBreedId): void {
@@ -824,11 +1064,16 @@ export class HamsterRoomEngine {
     floorId: string,
     wallArtId: string
   ): void {
-    if (this.roomShell?.room === room) {
+    const prevRoom = this.roomShell?.room;
+    if (prevRoom === room) {
       this.setWallpaper(wallpaperId);
       this.setFloor(floorId);
       this.setWallArt(wallArtId);
       return;
+    }
+
+    if (prevRoom === 'gym') {
+      this.exitGymVisualMode();
     }
 
     this.installRoomShell(room, wallpaperId, floorId, wallArtId);
@@ -849,6 +1094,12 @@ export class HamsterRoomEngine {
       this.sleepPetCount = 0;
       this.callbacks.onSleepChanged(false);
     }
+
+    if (room === 'gym') {
+      this.enterGymVisualMode();
+      return;
+    }
+
     if (this.sicknessPhase === 'none' && this.aiState !== 'hug') {
       this.aiState = 'idle';
       this.aiTimer = 1.6;
@@ -1169,6 +1420,573 @@ export class HamsterRoomEngine {
     this.placingVariantId = undefined;
     this.movingInstanceId = null;
     this.clearGhost();
+  }
+
+  // ==================== GYM 3D TRACK BUILDER & RUNNER API ====================
+
+  public syncGymTrack(pieces: GymTrackPiece[]): void {
+    this.gymTrackPieces = pieces;
+    const incomingIds = new Set(pieces.map((p) => p.id));
+
+    for (const [id, entry] of this.gymPieceMap.entries()) {
+      if (!incomingIds.has(id)) {
+        this.gymPiecesGroup.remove(entry.build.group);
+        this.disposeObject3D(entry.build.group);
+        this.gymPieceMap.delete(id);
+      }
+    }
+
+    for (const piece of pieces) {
+      const world = gymVoxelToWorld(piece.x, piece.y, piece.z);
+      const existing = this.gymPieceMap.get(piece.id);
+      if (existing && existing.data.pieceId === piece.pieceId) {
+        existing.data = piece;
+        existing.build.group.position.set(world.x, world.y, world.z);
+        existing.build.group.rotation.y = THREE.MathUtils.degToRad(piece.rotation);
+      } else {
+        if (existing) {
+          this.gymPiecesGroup.remove(existing.build.group);
+          this.disposeObject3D(existing.build.group);
+        }
+        const build = buildGymPieceMesh(piece.pieceId);
+        build.group.position.set(world.x, world.y, world.z);
+        build.group.rotation.y = THREE.MathUtils.degToRad(piece.rotation);
+        for (const hb of build.hitBoxes) {
+          hb.userData.gymPieceId = piece.id;
+        }
+        this.gymPiecesGroup.add(build.group);
+        this.gymPieceMap.set(piece.id, { data: piece, build });
+      }
+    }
+
+    // Rebuild hitboxes list
+    this.gymPieceHitBoxes = [];
+    for (const entry of this.gymPieceMap.values()) {
+      this.gymPieceHitBoxes.push(...entry.build.hitBoxes);
+    }
+
+    // Rebuild auto-support stilts under elevated pieces
+    this.clearGroupChildren(this.gymSupportsGroup);
+    const stilts = buildAutoSupportStilts(pieces);
+    this.gymSupportsGroup.add(stilts);
+
+    // Rebuild open port snap targets & glowing rings
+    this.rebuildGymOpenPorts();
+
+    // Update selection ring if selected piece still exists
+    this.updateGymSelectionRing();
+
+    if (this.roomShell?.room === 'gym' && this.interactionMode !== 'gym_run') {
+      this.positionHamsterAtGymStart();
+    }
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  public setGymBuildLayer(layer: number): void {
+    const clamped = Math.max(0, Math.min(GYM_GRID_Y - 1, Math.round(layer)));
+    this.gymBuildLayer = clamped;
+    this.gymGridGroup.position.y = clamped;
+    this.gymBuildPlane.constant = -clamped;
+    const sheet = this.gymGridGroup.getObjectByName('gymLayerSheet') as THREE.Mesh | undefined;
+    if (sheet && sheet.material instanceof THREE.MeshBasicMaterial) {
+      sheet.material.opacity = clamped === 0 ? 0.03 : 0.1;
+    }
+    if (this.gymPlacingPieceId) {
+      this.updateGymGhostAtVoxel(
+        this.gymHoverX,
+        this.gymBuildLayer,
+        this.gymHoverZ,
+        this.gymPlacingRotation,
+        false
+      );
+    }
+  }
+
+  public startPlacingGymPiece(
+    pieceId: GymPieceId | null,
+    rotation: 0 | 90 | 180 | 270 = 0,
+    movingId: string | null = null
+  ): void {
+    this.gymPlacingPieceId = pieceId;
+    this.gymPlacingRotation = rotation;
+    this.gymMovingPieceId = movingId;
+    if (!pieceId) {
+      this.clearGymGhost();
+      this.gymPortRingsGroup.visible = false;
+      this.callbacks.onGymHoverChange?.(null);
+      return;
+    }
+
+    this.gymSelectedPieceId = null;
+    this.gymSelectionRing.visible = false;
+    this.rebuildGymOpenPorts();
+    this.gymPortRingsGroup.visible = GYM_PIECES_BY_ID[pieceId].ports.length > 0;
+    this.rebuildGymGhost(pieceId);
+    this.updateGymGhostAtVoxel(
+      this.gymHoverX,
+      this.gymBuildLayer,
+      this.gymHoverZ,
+      this.gymPlacingRotation,
+      false
+    );
+  }
+
+  public rotatePlacingGymPiece(): 0 | 90 | 180 | 270 {
+    this.gymPlacingRotation = ((this.gymPlacingRotation + 90) % 360) as 0 | 90 | 180 | 270;
+    if (this.gymPlacingPieceId) {
+      this.updateGymGhostAtVoxel(
+        this.gymHoverX,
+        this.gymHoverY,
+        this.gymHoverZ,
+        this.gymPlacingRotation,
+        false
+      );
+      cozyAudio.playWoodTap(1.25);
+    }
+    return this.gymPlacingRotation;
+  }
+
+  public selectGymPiece(id: string | null): void {
+    this.gymSelectedPieceId = id;
+    this.updateGymSelectionRing();
+  }
+
+  public startGymRun(waypoints: GymWaypoint[], rewardCoins: number): void {
+    if (waypoints.length < 2) return;
+    this.clearGymGhost();
+    this.gymPlacingPieceId = null;
+    this.gymMovingPieceId = null;
+    this.gymSelectedPieceId = null;
+    this.gymSelectionRing.visible = false;
+    this.gymPortRingsGroup.visible = false;
+    this.gymGridGroup.visible = false;
+
+    this.interactionMode = 'gym_run';
+    this.gymRunWaypoints = waypoints;
+    this.gymRunTotalLength = waypoints[waypoints.length - 1].dist;
+    this.gymRunDist = 0;
+    this.gymRunElapsed = 0;
+    this.gymRunSpinPause = 0;
+    this.gymRunLastSpunPieceId = null;
+    this.gymRunRewardCoins = rewardCoins;
+    this.gymRunFinished = false;
+    this.gymRunActiveEffect = 'none';
+    this.gymRunLastEmitAt = 0;
+    this.gymRunSparkleAccum = 0;
+
+    const first = waypoints[0];
+    this.hamsterPos.set(first.pos.x, first.pos.y, first.pos.z);
+    this.hamsterYaw = Math.atan2(first.tangent.x, first.tangent.z);
+    this.hamster.root.position.copy(this.hamsterPos);
+    this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+    this.hamster.triggerHappyHop(0.7);
+    cozyAudio.playHappyChirp(2);
+
+    this.callbacks.onGymRunUpdate?.({
+      active: true,
+      elapsedSec: 0,
+      progress: 0,
+      activeEffect: 'none',
+      finished: false,
+      coinsEarned: 0,
+      isNewBest: false,
+    });
+  }
+
+  public stopGymRun(): void {
+    if (this.interactionMode === 'gym_run') {
+      this.interactionMode = 'gym_build';
+    }
+    this.gymRunWaypoints = [];
+    this.gymRunFinished = false;
+    this.gymRunActiveEffect = 'none';
+    this.gymRunSpinPause = 0;
+    this.gymGridGroup.visible = true;
+    if (this.roomShell?.room === 'gym') {
+      this.positionHamsterAtGymStart();
+    }
+  }
+
+  private clearGymGhost(): void {
+    if (this.gymGhostGroup) {
+      this.gymGroup.remove(this.gymGhostGroup);
+      this.disposeObject3D(this.gymGhostGroup);
+      this.gymGhostGroup = null;
+    }
+    this.gymGhostBox.visible = false;
+  }
+
+  private rebuildGymGhost(pieceId: GymPieceId): void {
+    this.clearGymGhost();
+    const built = buildGymPieceMesh(pieceId);
+    built.group.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        const cloned = mats.map((m) => {
+          const c = m.clone();
+          c.transparent = true;
+          c.opacity = Math.min(0.65, c.opacity || 0.65);
+          c.depthWrite = false;
+          return c;
+        });
+        mesh.material = cloned.length === 1 ? cloned[0] : cloned;
+        mesh.castShadow = false;
+      }
+    });
+    this.gymGhostGroup = built.group;
+    this.gymGroup.add(this.gymGhostGroup);
+    this.gymGhostBox.visible = true;
+  }
+
+  private rebuildGymOpenPorts(): void {
+    this.clearGroupChildren(this.gymPortRingsGroup);
+    this.gymPortHitMeshes = [];
+    this.gymOpenPorts = getOpenPorts(this.gymTrackPieces, this.gymMovingPieceId);
+
+    const ringGeo = new THREE.TorusGeometry(0.24, 0.036, 8, 18);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#34C6B4',
+      transparent: true,
+      opacity: 0.85,
+    });
+    const hitGeo = new THREE.SphereGeometry(0.38, 8, 8);
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+    this.gymOpenPorts.forEach((port, idx) => {
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.position.set(port.worldX, port.worldY, port.worldZ);
+      if (port.dir === '+x' || port.dir === '-x') {
+        ring.rotation.y = Math.PI / 2;
+      } else if (port.dir === '+y' || port.dir === '-y') {
+        ring.rotation.x = Math.PI / 2;
+      }
+      this.gymPortRingsGroup.add(ring);
+
+      const hit = new THREE.Mesh(hitGeo, hitMat);
+      hit.position.set(port.worldX, port.worldY, port.worldZ);
+      hit.userData.gymPortIdx = idx;
+      this.gymPortRingsGroup.add(hit);
+      this.gymPortHitMeshes.push(hit);
+    });
+
+    this.gymPortRingsGroup.visible =
+      Boolean(this.gymPlacingPieceId) &&
+      GYM_PIECES_BY_ID[this.gymPlacingPieceId!].ports.length > 0;
+  }
+
+  private updateGymSelectionRing(): void {
+    if (!this.gymSelectedPieceId) {
+      this.gymSelectionRing.visible = false;
+      return;
+    }
+    const found = this.gymPieceMap.get(this.gymSelectedPieceId);
+    if (!found) {
+      this.gymSelectionRing.visible = false;
+      return;
+    }
+    const w = gymVoxelToWorld(found.data.x, found.data.y, found.data.z);
+    this.gymSelectionRing.position.set(w.x, w.y + 0.05, w.z);
+    this.gymSelectionRing.visible = true;
+  }
+
+  private updateGymGhostAtVoxel(
+    x: number,
+    y: number,
+    z: number,
+    rotation: 0 | 90 | 180 | 270,
+    snapped: boolean
+  ): void {
+    if (!this.gymPlacingPieceId || !this.gymGhostGroup) return;
+    const cx = THREE.MathUtils.clamp(x, 0, GYM_GRID_X - 1);
+    const cy = THREE.MathUtils.clamp(y, 0, GYM_GRID_Y - 1);
+    const cz = THREE.MathUtils.clamp(z, 0, GYM_GRID_Z - 1);
+
+    this.gymHoverX = cx;
+    this.gymHoverY = cy;
+    this.gymHoverZ = cz;
+    this.gymHoverRotation = rotation;
+    this.gymHoverSnapped = snapped;
+    this.gymHoverValid = canPlaceGymPiece(
+      this.gymTrackPieces,
+      { pieceId: this.gymPlacingPieceId, x: cx, y: cy, z: cz, rotation },
+      this.gymMovingPieceId
+    );
+
+    const world = gymVoxelToWorld(cx, cy, cz);
+    this.gymGhostGroup.position.set(world.x, world.y, world.z);
+    this.gymGhostGroup.rotation.y = THREE.MathUtils.degToRad(rotation);
+
+    this.gymGhostBox.position.set(world.x, world.y + 0.5, world.z);
+    this.gymGhostBoxMat.color.set(
+      this.gymHoverValid ? (snapped ? '#26B5A4' : '#4A7C59') : '#C4514B'
+    );
+
+    this.callbacks.onGymHoverChange?.({
+      x: cx,
+      y: cy,
+      z: cz,
+      valid: this.gymHoverValid,
+      snapped,
+    });
+  }
+
+  private updateGymHoverFromRay(): void {
+    if (!this.gymPlacingPieceId) return;
+    const def = GYM_PIECES_BY_ID[this.gymPlacingPieceId];
+
+    // 1. Smart port-snapping when hovering near an open connector
+    if (def.ports.length > 0 && this.gymPortHitMeshes.length > 0) {
+      const portHits = this.raycaster.intersectObjects(this.gymPortHitMeshes, false);
+      if (portHits.length > 0) {
+        const idx = portHits[0].object.userData.gymPortIdx as number;
+        const targetPort = this.gymOpenPorts[idx];
+        if (targetPort) {
+          const snapped = computePortSnapPlacement(
+            this.gymTrackPieces,
+            this.gymPlacingPieceId,
+            targetPort,
+            this.gymPlacingRotation,
+            this.gymMovingPieceId
+          );
+          if (snapped) {
+            this.updateGymGhostAtVoxel(
+              snapped.x,
+              snapped.y,
+              snapped.z,
+              snapped.rotation,
+              true
+            );
+            return;
+          }
+        }
+      }
+    }
+
+    // 2. Fallback: intersect horizontal build plane at activeBuildLayer
+    if (this.raycaster.ray.intersectPlane(this.gymBuildPlane, _v1)) {
+      const gx = Math.floor(_v1.x + GYM_GRID_X / 2);
+      const gz = Math.floor(_v1.z + GYM_GRID_Z / 2);
+      this.updateGymGhostAtVoxel(
+        gx,
+        this.gymBuildLayer,
+        gz,
+        this.gymPlacingRotation,
+        false
+      );
+    }
+  }
+
+  private updateGymScene(dt: number, elapsed: number): void {
+    if (this.roomShell?.room !== 'gym') return;
+
+    // Animate Gym piece props & traps
+    for (const entry of this.gymPieceMap.values()) {
+      if (entry.build.spinnerRotor) {
+        const spinSpeed =
+          this.interactionMode === 'gym_run' && this.gymRunSpinPause > 0 ? 11.0 : 2.2;
+        entry.build.spinnerRotor.rotation.y += dt * spinSpeed;
+      }
+      if (entry.build.boosterMat) {
+        entry.build.boosterMat.emissiveIntensity = 0.55 + Math.sin(elapsed * 7.5) * 0.35;
+      }
+      if (entry.build.flagMesh) {
+        const waveAmp = this.interactionMode === 'gym_run' ? 0.28 : 0.1;
+        const waveFreq = this.interactionMode === 'gym_run' ? 9.5 : 3.2;
+        entry.build.flagMesh.rotation.y = Math.sin(elapsed * waveFreq) * waveAmp;
+      }
+      if (entry.build.bounceSpring) {
+        const pulse =
+          this.interactionMode === 'gym_run' && this.gymRunActiveEffect === 'bounce'
+            ? 1 + Math.sin(elapsed * 22) * 0.22
+            : 1 + Math.sin(elapsed * 3.5) * 0.04;
+        entry.build.bounceSpring.scale.y = pulse;
+      }
+    }
+
+    // Pulse open port rings softly when placing
+    if (this.gymPortRingsGroup.visible) {
+      const s = 1 + Math.sin(elapsed * 5.2) * 0.1;
+      for (const child of this.gymPortRingsGroup.children) {
+        if ((child as THREE.Mesh).material && (child as THREE.Mesh).visible) {
+          child.scale.setScalar(s);
+        }
+      }
+    }
+
+    if (this.interactionMode === 'gym_run' && !this.gymRunFinished) {
+      this.updateGymRun(dt);
+    }
+  }
+
+  private sampleGymWaypointAtDist(dist: number): {
+    pos: THREE.Vector3;
+    tangent: THREE.Vector3;
+    wp: GymWaypoint;
+  } {
+    const wps = this.gymRunWaypoints;
+    if (wps.length === 0) {
+      return {
+        pos: new THREE.Vector3(),
+        tangent: new THREE.Vector3(0, 0, 1),
+        wp: {
+          pos: { x: 0, y: 0, z: 0 },
+          tangent: { x: 0, y: 0, z: 1 },
+          dist: 0,
+          speedMul: 1,
+          effect: 'none',
+          inTube: false,
+          pieceInstanceId: '',
+        },
+      };
+    }
+    if (dist <= 0) {
+      const w = wps[0];
+      return {
+        pos: new THREE.Vector3(w.pos.x, w.pos.y, w.pos.z),
+        tangent: new THREE.Vector3(w.tangent.x, w.tangent.y, w.tangent.z),
+        wp: w,
+      };
+    }
+    const last = wps[wps.length - 1];
+    if (dist >= last.dist) {
+      return {
+        pos: new THREE.Vector3(last.pos.x, last.pos.y, last.pos.z),
+        tangent: new THREE.Vector3(last.tangent.x, last.tangent.y, last.tangent.z),
+        wp: last,
+      };
+    }
+
+    // Binary search for segment
+    let lo = 0;
+    let hi = wps.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (wps[mid].dist <= dist) lo = mid;
+      else hi = mid;
+    }
+    const a = wps[lo];
+    const b = wps[hi];
+    const segLen = Math.max(1e-5, b.dist - a.dist);
+    const t = THREE.MathUtils.clamp((dist - a.dist) / segLen, 0, 1);
+
+    const pos = new THREE.Vector3(
+      THREE.MathUtils.lerp(a.pos.x, b.pos.x, t),
+      THREE.MathUtils.lerp(a.pos.y, b.pos.y, t),
+      THREE.MathUtils.lerp(a.pos.z, b.pos.z, t)
+    );
+    const tangent = new THREE.Vector3(
+      THREE.MathUtils.lerp(a.tangent.x, b.tangent.x, t),
+      THREE.MathUtils.lerp(a.tangent.y, b.tangent.y, t),
+      THREE.MathUtils.lerp(a.tangent.z, b.tangent.z, t)
+    ).normalize();
+
+    return { pos, tangent, wp: t < 0.5 ? a : b };
+  }
+
+  private updateGymRun(dt: number): void {
+    if (this.gymRunWaypoints.length < 2) return;
+
+    this.gymRunElapsed += dt;
+    const sample = this.sampleGymWaypointAtDist(this.gymRunDist);
+    const prevEffect = this.gymRunActiveEffect;
+    this.gymRunActiveEffect = sample.wp.effect;
+
+    // Trigger one-shot sounds / spin pause on entering trap pieces
+    if (sample.wp.effect !== prevEffect) {
+      if (sample.wp.effect === 'boost') {
+        cozyAudio.playHappyChirp(3);
+      } else if (sample.wp.effect === 'bounce') {
+        cozyAudio.playTossPop();
+      } else if (sample.wp.effect === 'hoop') {
+        cozyAudio.playHappyChirp(2);
+      } else if (sample.wp.effect === 'slow') {
+        cozyAudio.playSandRoll();
+      }
+    }
+
+    if (
+      sample.wp.effect === 'spin' &&
+      sample.wp.pieceInstanceId !== this.gymRunLastSpunPieceId
+    ) {
+      this.gymRunLastSpunPieceId = sample.wp.pieceInstanceId;
+      this.gymRunSpinPause = 0.65;
+      cozyAudio.playCuriousSqueak();
+    }
+
+    let animSpeed = 0;
+    if (this.gymRunSpinPause > 0) {
+      this.gymRunSpinPause = Math.max(0, this.gymRunSpinPause - dt);
+      this.hamsterYaw += dt * 14.5;
+      this.hamster.root.position.set(sample.pos.x, sample.pos.y - 0.12, sample.pos.z);
+      this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+      this.hamster.update(dt, 'walk', 1.4, 0);
+    } else {
+      const baseSpeed = 2.35;
+      const speed = baseSpeed * sample.wp.speedMul;
+      this.gymRunDist = Math.min(this.gymRunTotalLength, this.gymRunDist + speed * dt);
+      animSpeed = speed;
+
+      const next = this.sampleGymWaypointAtDist(this.gymRunDist);
+      // Offset hamster slightly below tube centerline so feet touch tube floor
+      const yOffset = next.wp.inTube ? -0.18 : -0.14;
+      this.hamsterPos.set(next.pos.x, next.pos.y + yOffset, next.pos.z);
+
+      const horizLen = Math.hypot(next.tangent.x, next.tangent.z);
+      if (horizLen > 0.08) {
+        this.hamsterYaw = Math.atan2(next.tangent.x, next.tangent.z);
+      }
+      const pitch = -Math.atan2(next.tangent.y, Math.max(0.12, horizLen));
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.rotation.order = 'YXZ';
+      this.hamster.root.rotation.set(pitch * 0.72, this.hamsterYaw, 0);
+      this.hamster.update(
+        dt,
+        next.wp.effect === 'boost' ? 'wheel_run' : 'walk',
+        Math.min(3.5, animSpeed * 0.95),
+        0
+      );
+
+      // Trail particles on special effects
+      this.gymRunSparkleAccum += dt;
+      if (this.gymRunSparkleAccum >= 0.1) {
+        this.gymRunSparkleAccum = 0;
+        if (next.wp.effect === 'boost' || next.wp.effect === 'hoop' || next.wp.effect === 'bounce') {
+          this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y + 0.18, this.hamsterPos.z, 'sparkle', 1);
+        } else if (next.wp.effect === 'slow') {
+          this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y + 0.1, this.hamsterPos.z, 'crumb', 1);
+        }
+      }
+    }
+
+    const progress =
+      this.gymRunTotalLength > 0 ? Math.min(1, this.gymRunDist / this.gymRunTotalLength) : 1;
+
+    if (this.gymRunDist >= this.gymRunTotalLength) {
+      this.gymRunFinished = true;
+      this.gymRunActiveEffect = 'none';
+      this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+      this.hamster.triggerHappyHop(1.0);
+      cozyAudio.playCoinChime(true);
+      this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y + 0.35, this.hamsterPos.z, 'sparkle', 14);
+      this.spawnParticles(this.hamsterPos.x, this.hamsterPos.y + 0.35, this.hamsterPos.z, 'heart', 5);
+      this.callbacks.onGymRunFinished?.(this.gymRunElapsed, this.gymRunRewardCoins);
+      return;
+    }
+
+    const now = performance.now();
+    if (now - this.gymRunLastEmitAt >= 65) {
+      this.gymRunLastEmitAt = now;
+      this.callbacks.onGymRunUpdate?.({
+        active: true,
+        elapsedSec: this.gymRunElapsed,
+        progress,
+        activeEffect: this.gymRunActiveEffect,
+        finished: false,
+        coinsEarned: 0,
+        isNewBest: false,
+      });
+    }
   }
 
   public syncPlacedItems(items: PlacedItem[]): void {
@@ -2658,6 +3476,22 @@ export class HamsterRoomEngine {
       return;
     }
 
+    if (this.interactionMode === 'gym_build') {
+      if (this.gymPlacingPieceId) {
+        this.updateGymHoverFromRay();
+        this.renderer.domElement.style.cursor = this.gymHoverValid ? 'pointer' : 'not-allowed';
+      } else {
+        const gymHits = this.raycaster.intersectObjects(this.gymPieceHitBoxes, false);
+        this.renderer.domElement.style.cursor = gymHits.length > 0 ? 'pointer' : 'default';
+      }
+      return;
+    }
+
+    if (this.interactionMode === 'gym_run') {
+      this.renderer.domElement.style.cursor = 'default';
+      return;
+    }
+
     if (this.interactionMode === 'decorate' && this.placingItemId) {
       if (this.raycaster.ray.intersectPlane(_floorPlane, _v1)) {
         const gx = Math.floor(_v1.x + GRID_SIZE / 2);
@@ -2808,6 +3642,50 @@ export class HamsterRoomEngine {
     this.raycaster.setFromCamera(_mouse, this.camera);
     const hitBoxes = this.placedHitBoxes;
     const hits = this.raycaster.intersectObjects(hitBoxes, false);
+
+    if (this.interactionMode === 'gym_build') {
+      if (this.gymPlacingPieceId) {
+        this.updateGymHoverFromRay();
+        if (this.gymHoverValid) {
+          cozyAudio.playWoodTap(this.gymHoverSnapped ? 1.3 : 1.0);
+          this.callbacks.onGymPiecePlaceCommit?.(
+            this.gymPlacingPieceId,
+            this.gymHoverX,
+            this.gymHoverY,
+            this.gymHoverZ,
+            this.gymHoverRotation,
+            this.gymMovingPieceId
+          );
+          // If moving an existing piece or placing unique Start/Finish, exit placing mode
+          if (
+            this.gymMovingPieceId ||
+            GYM_PIECES_BY_ID[this.gymPlacingPieceId].unique
+          ) {
+            this.startPlacingGymPiece(null);
+          }
+        }
+        return;
+      }
+
+      const gymHits = this.raycaster.intersectObjects(this.gymPieceHitBoxes, false);
+      if (gymHits.length > 0) {
+        const pid = gymHits[0].object.userData.gymPieceId as string;
+        const found = this.gymPieceMap.get(pid);
+        if (found) {
+          cozyAudio.playWoodTap(1.1);
+          this.selectGymPiece(pid);
+          this.callbacks.onGymPieceSelect?.(found.data);
+          return;
+        }
+      }
+      this.selectGymPiece(null);
+      this.callbacks.onGymPieceSelect?.(null);
+      return;
+    }
+
+    if (this.interactionMode === 'gym_run') {
+      return;
+    }
 
     if (this.interactionMode === 'decorate' && !this.placingItemId) {
       if (hits.length > 0) {
@@ -4114,6 +4992,21 @@ export class HamsterRoomEngine {
   private updateHamsterAI(dt: number): void {
     if (this.petSoundCooldown > 0) this.petSoundCooldown -= dt;
     let moveSpeed = 0;
+
+    if (this.roomShell?.room === 'gym') {
+      if (this.interactionMode === 'gym_run') {
+        if (this.gymRunFinished) {
+          this.hamster.root.position.copy(this.hamsterPos);
+          this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+          this.hamster.update(dt, 'idle', 0, 0);
+        }
+        return;
+      }
+      this.hamster.root.position.copy(this.hamsterPos);
+      this.hamster.root.rotation.set(0, this.hamsterYaw, 0);
+      this.hamster.update(dt, 'idle', 0, 0);
+      return;
+    }
 
     if (this.aiState === 'at_doctor') {
       this.hamster.root.visible = false;
@@ -6018,6 +6911,7 @@ export class HamsterRoomEngine {
     this.updateScatterMorsels(dt);
     this.updateInteractiveToys(dt);
     this.updateAmbulanceSequence(dt);
+    this.updateGymScene(dt, this.clock.elapsedTime);
     this.updateHamsterAI(dt);
     this.updateBedDirtParticles(dt);
     this.updateFloorTapRings(dt);
@@ -6135,6 +7029,14 @@ export class HamsterRoomEngine {
     }
     this.floorTapRings = [];
     this.clearForageArena();
+    this.clearGymGhost();
+    for (const entry of this.gymPieceMap.values()) {
+      this.disposeObject3D(entry.build.group);
+    }
+    this.gymPieceMap.clear();
+    this.clearGroupChildren(this.gymSupportsGroup);
+    this.clearGroupChildren(this.gymPortRingsGroup);
+    this.clearGroupChildren(this.gymGridGroup);
     this.clearGroupChildren(this.houseStashGroup);
     this.clearGroupChildren(this.ignoredFoodGroup);
     this.clearGroupChildren(this.bedDirtGroup);

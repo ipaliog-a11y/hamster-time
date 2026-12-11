@@ -9,6 +9,8 @@ import { AdoptionModal } from './components/AdoptionModal';
 import { DecorateBar } from './components/DecorateBar';
 import { DoctorCareModal } from './components/DoctorCareModal';
 import { ForageMiniGameHud } from './components/ForageMiniGameHud';
+import { GymBuilderHud } from './components/GymBuilderHud';
+import { GymTracksModal } from './components/GymTracksModal';
 import { HugModeHud } from './components/HugModeHud';
 import { BagTab, InventoryDrawer } from './components/InventoryDrawer';
 import {
@@ -23,6 +25,13 @@ import { SideLightingControls } from './components/SideLightingControls';
 import { StatusHud } from './components/StatusHud';
 import { WheelMiniGameHud } from './components/WheelMiniGameHud';
 import { cozyAudio } from './game/audio';
+import {
+  GYM_GRID_Y,
+  GYM_MAX_SAVED_TRACKS,
+  GYM_PIECES_BY_ID,
+  canPlaceGymPiece,
+  solveGymTrack,
+} from './game/gymTrack';
 import {
   HAMSTER_MOMENTS,
   HAMSTER_MOMENTS_BY_ID,
@@ -60,9 +69,13 @@ import {
   ForageGameState,
   GameSaveData,
   GraphicsQualitySetting,
+  GymPieceId,
+  GymRunState,
+  GymTrackPiece,
   HamsterBreedId,
   InteractionMode,
   PlacedItem,
+  SavedGymTrack,
   QualityTier,
   RoomId,
   SandBathOverlayState,
@@ -162,6 +175,34 @@ export default function App() {
   const [toast, setToast] = useState<FloatingToast | null>(null);
   const toastTimerRef = useRef<number>(0);
 
+  // Gym 3D Track Builder & Runner state
+  const [gymBuildLayer, setGymBuildLayer] = useState(0);
+  const [gymPlacingPieceId, setGymPlacingPieceId] = useState<GymPieceId | null>(null);
+  const [gymPlacingRotation, setGymPlacingRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [gymSelectedPieceId, setGymSelectedPieceId] = useState<string | null>(null);
+  const [gymHoverInfo, setGymHoverInfo] = useState<{
+    x: number;
+    y: number;
+    z: number;
+    valid: boolean;
+    snapped: boolean;
+  } | null>(null);
+  const [gymTracksModalOpen, setGymTracksModalOpen] = useState(false);
+  const [gymRunState, setGymRunState] = useState<GymRunState>({
+    active: false,
+    elapsedSec: 0,
+    progress: 0,
+    activeEffect: 'none',
+    finished: false,
+    coinsEarned: 0,
+    isNewBest: false,
+  });
+
+  const gymSolveResult = useMemo(
+    () => solveGymTrack(save.gymActiveTrack),
+    [save.gymActiveTrack]
+  );
+
   // Stable refs for 3D engine lifecycle
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<HamsterRoomEngine | null>(null);
@@ -229,6 +270,9 @@ export default function App() {
     save.unlockedRooms,
     save.daysInNewestRoom,
     save.roomLayouts,
+    save.gymActiveTrack,
+    save.gymSavedTracks,
+    save.gymActiveSavedTrackId,
   ]);
 
   // Throttle passive 500ms stat ticks to at most once every 5s, plus flush on page hide/unload
@@ -761,6 +805,78 @@ export default function App() {
             showToast(`Switched to ${activeTier} graphics for smoother FPS`, 'sage');
           }
         },
+        onGymPiecePlaceCommit: (pieceId, x, y, z, rotation, movingId) => {
+          const def = GYM_PIECES_BY_ID[pieceId];
+          setSave((prev) => {
+            const baseList = prev.gymActiveTrack.filter((p) => {
+              if (movingId && p.id === movingId) return false;
+              if (def.unique && p.pieceId === pieceId) return false;
+              return true;
+            });
+            const newPiece: GymTrackPiece = {
+              id: movingId ?? `gym_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              pieceId,
+              x,
+              y,
+              z,
+              rotation,
+            };
+            if (!canPlaceGymPiece(baseList, newPiece)) return prev;
+            return {
+              ...prev,
+              gymActiveTrack: [...baseList, newPiece],
+            };
+          });
+          if (movingId || def.unique) {
+            setGymPlacingPieceId(null);
+            setGymHoverInfo(null);
+          }
+        },
+        onGymPieceSelect: (piece) => {
+          setGymSelectedPieceId(piece?.id ?? null);
+        },
+        onGymHoverChange: (info) => {
+          setGymHoverInfo(info);
+        },
+        onGymRunUpdate: (state) => {
+          setGymRunState(state);
+        },
+        onGymRunFinished: (elapsedSec, baseRewardCoins) => {
+          const cur = saveRef.current;
+          const coinsEarned = cur.autoCare ? 0 : baseRewardCoins;
+          let isNewBest = false;
+          setSave((prev) => {
+            let nextSaved = prev.gymSavedTracks;
+            if (prev.gymActiveSavedTrackId) {
+              nextSaved = prev.gymSavedTracks.map((t) => {
+                if (t.id !== prev.gymActiveSavedTrackId) return t;
+                if (t.bestTimeSec === undefined || elapsedSec < t.bestTimeSec) {
+                  isNewBest = true;
+                  return { ...t, bestTimeSec: elapsedSec };
+                }
+                return t;
+              });
+            }
+            return {
+              ...prev,
+              coins: prev.coins + coinsEarned,
+              stats: {
+                ...prev.stats,
+                happiness: Math.min(100, prev.stats.happiness + 12),
+              },
+              gymSavedTracks: nextSaved,
+            };
+          });
+          setGymRunState({
+            active: true,
+            elapsedSec,
+            progress: 1,
+            activeEffect: 'none',
+            finished: true,
+            coinsEarned,
+            isNewBest,
+          });
+        },
       },
       initial.activeFloor,
       initial.activeWallArt,
@@ -778,6 +894,7 @@ export default function App() {
     engine.syncFoodState(initial.storedHouseFood, initial.ignoredFloorFood);
     engine.updateStatsSnapshot(initial.stats, initial.autoCare);
     engine.setSicknessPhase(initial.sicknessPhase);
+    engine.syncGymTrack(initial.gymActiveTrack);
     engineRef.current = engine;
 
     return () => {
@@ -794,7 +911,33 @@ export default function App() {
       save.activeFloor,
       save.activeWallArt
     );
+    if (save.currentRoom === 'gym') {
+      setInteractionMode('gym_build');
+      engineRef.current?.syncGymTrack(saveRef.current.gymActiveTrack);
+    } else if (interactionMode === 'gym_build' || interactionMode === 'gym_run') {
+      setGymPlacingPieceId(null);
+      setGymSelectedPieceId(null);
+      setGymHoverInfo(null);
+      setGymRunState({
+        active: false,
+        elapsedSec: 0,
+        progress: 0,
+        activeEffect: 'none',
+        finished: false,
+        coinsEarned: 0,
+        isNewBest: false,
+      });
+      setInteractionMode('care');
+    }
   }, [save.currentRoom]);
+
+  useEffect(() => {
+    engineRef.current?.syncGymTrack(save.gymActiveTrack);
+  }, [save.gymActiveTrack]);
+
+  useEffect(() => {
+    engineRef.current?.setGymBuildLayer(gymBuildLayer);
+  }, [gymBuildLayer]);
 
   useEffect(() => {
     engineRef.current?.setBreed(save.breed);
@@ -1554,12 +1697,235 @@ export default function App() {
     showToast('Game reset — adopt your new hamster!', 'amber');
   }, [showToast]);
 
+  // ==================== GYM TRACK BUILDER & RUNNER HANDLERS ====================
+
+  const handleGymSelectPalettePiece = useCallback(
+    (pieceId: GymPieceId | null) => {
+      setGymPlacingPieceId(pieceId);
+      setGymSelectedPieceId(null);
+      if (!pieceId) setGymHoverInfo(null);
+      engineRef.current?.startPlacingGymPiece(pieceId, gymPlacingRotation, null);
+    },
+    [gymPlacingRotation]
+  );
+
+  const handleGymRotate = useCallback(() => {
+    const nextRot = engineRef.current?.rotatePlacingGymPiece();
+    if (nextRot !== undefined) {
+      setGymPlacingRotation(nextRot);
+    } else {
+      setGymPlacingRotation((r) => ((r + 90) % 360) as 0 | 90 | 180 | 270);
+    }
+  }, []);
+
+  const handleGymMoveSelected = useCallback(() => {
+    if (!gymSelectedPieceId) return;
+    const found = save.gymActiveTrack.find((p) => p.id === gymSelectedPieceId);
+    if (!found) return;
+    setGymBuildLayer(found.y);
+    setGymPlacingPieceId(found.pieceId);
+    setGymPlacingRotation(found.rotation);
+    setGymSelectedPieceId(null);
+    engineRef.current?.startPlacingGymPiece(found.pieceId, found.rotation, found.id);
+  }, [gymSelectedPieceId, save.gymActiveTrack]);
+
+  const handleGymRotateSelected = useCallback(() => {
+    if (!gymSelectedPieceId) return;
+    setSave((prev) => {
+      const idx = prev.gymActiveTrack.findIndex((p) => p.id === gymSelectedPieceId);
+      if (idx < 0) return prev;
+      const piece = prev.gymActiveTrack[idx];
+      const nextRot = ((piece.rotation + 90) % 360) as 0 | 90 | 180 | 270;
+      const rotated: GymTrackPiece = { ...piece, rotation: nextRot };
+      if (!canPlaceGymPiece(prev.gymActiveTrack, rotated, piece.id)) {
+        showToast('Not enough room to rotate this piece here', 'berry');
+        return prev;
+      }
+      cozyAudio.playWoodTap(1.25);
+      const next = [...prev.gymActiveTrack];
+      next[idx] = rotated;
+      return { ...prev, gymActiveTrack: next };
+    });
+  }, [gymSelectedPieceId, showToast]);
+
+  const handleGymDeleteSelected = useCallback(() => {
+    if (!gymSelectedPieceId) return;
+    cozyAudio.playWoodTap(0.8);
+    setSave((prev) => ({
+      ...prev,
+      gymActiveTrack: prev.gymActiveTrack.filter((p) => p.id !== gymSelectedPieceId),
+    }));
+    setGymSelectedPieceId(null);
+    engineRef.current?.selectGymPiece(null);
+  }, [gymSelectedPieceId]);
+
+  const handleGymStartRun = useCallback(() => {
+    const solved = solveGymTrack(saveRef.current.gymActiveTrack);
+    if (!solved.valid) {
+      showToast(solved.reason ?? 'Connect Start to Finish first!', 'amber');
+      return;
+    }
+    setGymPlacingPieceId(null);
+    setGymSelectedPieceId(null);
+    setGymHoverInfo(null);
+    setInteractionMode('gym_run');
+    engineRef.current?.startGymRun(solved.waypoints, solved.rewardCoins);
+  }, [showToast]);
+
+  const handleGymStopRun = useCallback(() => {
+    engineRef.current?.stopGymRun();
+    setInteractionMode('gym_build');
+    setGymRunState({
+      active: false,
+      elapsedSec: 0,
+      progress: 0,
+      activeEffect: 'none',
+      finished: false,
+      coinsEarned: 0,
+      isNewBest: false,
+    });
+  }, []);
+
+  const handleGymSaveTrack = useCallback(
+    (name: string, overwriteId?: string) => {
+      const trimmed = name.trim().slice(0, 32);
+      if (!trimmed) return;
+      const piecesCopy = saveRef.current.gymActiveTrack.map((p) => ({ ...p }));
+      if (overwriteId) {
+        setSave((prev) => ({
+          ...prev,
+          gymSavedTracks: prev.gymSavedTracks.map((t) =>
+            t.id === overwriteId
+              ? { ...t, name: trimmed, pieces: piecesCopy, updatedAtMs: Date.now() }
+              : t
+          ),
+          gymActiveSavedTrackId: overwriteId,
+        }));
+        cozyAudio.playCoinChime(false);
+        showToast(`Updated track "${trimmed}"`, 'sage');
+        return;
+      }
+      if (saveRef.current.gymSavedTracks.length >= GYM_MAX_SAVED_TRACKS) {
+        showToast(`Saved track limit (${GYM_MAX_SAVED_TRACKS}) reached`, 'berry');
+        return;
+      }
+      const newTrack: SavedGymTrack = {
+        id: `track_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: trimmed,
+        pieces: piecesCopy,
+        updatedAtMs: Date.now(),
+      };
+      setSave((prev) => ({
+        ...prev,
+        gymSavedTracks: [newTrack, ...prev.gymSavedTracks],
+        gymActiveSavedTrackId: newTrack.id,
+      }));
+      cozyAudio.playCoinChime(false);
+      showToast(`Saved track "${trimmed}"`, 'sage');
+    },
+    [showToast]
+  );
+
+  const handleGymLoadTrack = useCallback(
+    (pieces: GymTrackPiece[], savedId: string | null, label: string) => {
+      engineRef.current?.stopGymRun();
+      setGymPlacingPieceId(null);
+      setGymSelectedPieceId(null);
+      setGymHoverInfo(null);
+      setGymRunState({
+        active: false,
+        elapsedSec: 0,
+        progress: 0,
+        activeEffect: 'none',
+        finished: false,
+        coinsEarned: 0,
+        isNewBest: false,
+      });
+      setSave((prev) => ({
+        ...prev,
+        gymActiveTrack: pieces.map((p) => ({ ...p })),
+        gymActiveSavedTrackId: savedId,
+      }));
+      setGymTracksModalOpen(false);
+      cozyAudio.playWoodTap(1.15);
+      showToast(`Loaded "${label}"`, 'sage');
+    },
+    [showToast]
+  );
+
+  const handleGymDeleteTrack = useCallback(
+    (id: string) => {
+      setSave((prev) => ({
+        ...prev,
+        gymSavedTracks: prev.gymSavedTracks.filter((t) => t.id !== id),
+        gymActiveSavedTrackId: prev.gymActiveSavedTrackId === id ? null : prev.gymActiveSavedTrackId,
+      }));
+      cozyAudio.playWoodTap(0.85);
+      showToast('Deleted saved track', 'amber');
+    },
+    [showToast]
+  );
+
+  const handleGymClearTrack = useCallback(() => {
+    setGymPlacingPieceId(null);
+    setGymSelectedPieceId(null);
+    setGymHoverInfo(null);
+    engineRef.current?.startPlacingGymPiece(null);
+    engineRef.current?.selectGymPiece(null);
+    setSave((prev) => ({
+      ...prev,
+      gymActiveTrack: [],
+      gymActiveSavedTrackId: null,
+    }));
+    cozyAudio.playWoodTap(0.8);
+    showToast('Cleared Gym arena', 'amber');
+  }, [showToast]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
         return;
+      }
+
+      if (saveRef.current.currentRoom === 'gym') {
+        if (e.key === 'r' || e.key === 'R') {
+          if (gymPlacingPieceId) {
+            handleGymRotate();
+          } else if (gymSelectedPieceId) {
+            handleGymRotateSelected();
+          }
+          return;
+        }
+        if (e.key === 'e' || e.key === 'E') {
+          setGymBuildLayer((l) => Math.min(GYM_GRID_Y - 1, l + 1));
+          return;
+        }
+        if (e.key === 'q' || e.key === 'Q') {
+          setGymBuildLayer((l) => Math.max(0, l - 1));
+          return;
+        }
+        if ((e.key === 'Delete' || e.key === 'Backspace') && gymSelectedPieceId) {
+          e.preventDefault();
+          handleGymDeleteSelected();
+          return;
+        }
+        if (e.key === 'Escape') {
+          if (gymTracksModalOpen) {
+            setGymTracksModalOpen(false);
+          } else if (activeDrawer !== 'none') {
+            setActiveDrawer('none');
+          } else if (gymRunState.active) {
+            handleGymStopRun();
+          } else if (gymPlacingPieceId) {
+            handleGymSelectPalettePiece(null);
+          } else if (gymSelectedPieceId) {
+            setGymSelectedPieceId(null);
+            engineRef.current?.selectGymPiece(null);
+          }
+          return;
+        }
       }
 
       if (e.code === 'Space' && wheelGame.active && !wheelGame.finished) {
@@ -1610,12 +1976,21 @@ export default function App() {
     interactionMode,
     placingItemId,
     activeDrawer,
+    gymPlacingPieceId,
+    gymSelectedPieceId,
+    gymTracksModalOpen,
+    gymRunState.active,
     handleWheelSprintTap,
     handleRotatePlacing,
     handleExitDecorate,
     handleExitWheelGame,
     handleExitForageGame,
     handleExitHug,
+    handleGymRotate,
+    handleGymRotateSelected,
+    handleGymDeleteSelected,
+    handleGymStopRun,
+    handleGymSelectPalettePiece,
   ]);
 
   return (
@@ -1921,6 +2296,19 @@ export default function App() {
             />
           )}
 
+          {/* Gym Tracks Save/Load Modal */}
+          {save.sicknessPhase === 'none' && save.currentRoom === 'gym' && gymTracksModalOpen && (
+            <GymTracksModal
+              savedTracks={save.gymSavedTracks}
+              activeSavedTrackId={save.gymActiveSavedTrackId}
+              currentPieceCount={save.gymActiveTrack.length}
+              onSaveTrack={handleGymSaveTrack}
+              onLoadTrack={handleGymLoadTrack}
+              onDeleteTrack={handleGymDeleteTrack}
+              onClose={() => setGymTracksModalOpen(false)}
+            />
+          )}
+
           {/* Shop Drawer */}
           {save.sicknessPhase === 'none' && activeDrawer === 'shop' && (
             <ShopDrawer
@@ -1972,8 +2360,37 @@ export default function App() {
             />
           )}
 
-          {/* Close-Up Hug Mode Bar, Mini-Game Overlays, OR Collapsible Bottom Dock */}
-          {save.sicknessPhase !== 'none' ? null : interactionMode === 'hug' ? (
+          {/* Close-Up Hug Mode Bar, Gym 3D Builder HUD, Mini-Game Overlays, OR Collapsible Bottom Dock */}
+          {save.sicknessPhase !== 'none' ? null : save.currentRoom === 'gym' ? (
+            <GymBuilderHud
+              hamsterName={save.name}
+              pieceCount={save.gymActiveTrack.length}
+              solveResult={gymSolveResult}
+              buildLayer={gymBuildLayer}
+              placingPieceId={gymPlacingPieceId}
+              placingRotation={gymPlacingRotation}
+              selectedPiece={
+                save.gymActiveTrack.find((p) => p.id === gymSelectedPieceId) ?? null
+              }
+              hoverInfo={gymHoverInfo}
+              runState={gymRunState}
+              activeTrackName={
+                save.gymSavedTracks.find((t) => t.id === save.gymActiveSavedTrackId)?.name ?? null
+              }
+              autoCare={save.autoCare}
+              onChangeLayer={setGymBuildLayer}
+              onSelectPalettePiece={handleGymSelectPalettePiece}
+              onRotate={handleGymRotate}
+              onMoveSelected={handleGymMoveSelected}
+              onRotateSelected={handleGymRotateSelected}
+              onDeleteSelected={handleGymDeleteSelected}
+              onStartRun={handleGymStartRun}
+              onStopRun={handleGymStopRun}
+              onOpenTracks={() => setGymTracksModalOpen(true)}
+              onClearTrack={handleGymClearTrack}
+              onOpenRooms={() => setActiveDrawer('rooms')}
+            />
+          ) : interactionMode === 'hug' ? (
             <HugModeHud
               hamsterName={save.name}
               autoCare={save.autoCare}

@@ -80,6 +80,62 @@ export const RoomTravelModal: React.FC<RoomTravelModalProps> = ({
           </div>
         )}
 
+        {/* Special Always-Open Activity Location: Hamster Gym */}
+        <div className="px-5 pt-4">
+          {(() => {
+            const gymSpec = ROOM_SPECS.gym;
+            const isInGym = currentRoom === 'gym';
+            return (
+              <div
+                className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-colors ${
+                  isInGym
+                    ? 'bg-[#FFFDF9] border-[#C97A2B] ring-1 ring-[#C97A2B]/30'
+                    : 'bg-gradient-to-r from-[#F4F9F5] to-[#FFFDF8] border-[#BFD6C5]'
+                }`}
+              >
+                <div className="flex items-start gap-3 min-w-0">
+                  <span
+                    className="w-11 h-11 rounded-xl bg-[#E3F1E7] border border-[#B9D5BF] flex items-center justify-center text-2xl shrink-0"
+                    aria-hidden="true"
+                  >
+                    {gymSpec.emoji}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] uppercase tracking-wider font-bold text-[#2F6842]">
+                        Special Location · Always Open
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#E3F1E7] text-[#2F6842] text-[10px] font-bold">
+                        3D Track Builder
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-bold text-[#2C221E] mt-0.5">{gymSpec.name}</h3>
+                    <p className="text-xs text-[#6B5749] mt-0.5 leading-relaxed">
+                      {gymSpec.description}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex justify-end shrink-0">
+                  {isInGym ? (
+                    <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FBEBD8] text-[#A4601E] text-xs font-semibold">
+                      <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                      Here
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onTravel('gym')}
+                      className="px-4 py-2 rounded-xl bg-[#4A7C59] hover:bg-[#3C6849] text-white text-xs font-bold transition-colors whitespace-nowrap"
+                    >
+                      Enter Gym
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+
         {/* Room Cards */}
         <div className="p-5 overflow-y-auto cozy-scroll grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           {ROOM_ORDER.map((roomId, idx) => {

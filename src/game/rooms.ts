@@ -10,6 +10,8 @@ export interface RoomSpec {
   emoji: string;
   description: string;
   outdoor: boolean;
+  alwaysUnlocked?: boolean;
+  isGym?: boolean;
   defaultWallpaper: string;
   defaultFloor: string;
   defaultWallArt: string;
@@ -84,6 +86,20 @@ export const ROOM_SPECS: Record<RoomId, RoomSpec> = {
       { instanceId: 'class_starter_desk', itemId: 'school_desk', gridX: 4, gridZ: 1, rotation: 0 },
     ],
   },
+  gym: {
+    id: 'gym',
+    name: 'Hamster Gym',
+    emoji: '🏟️',
+    description:
+      'A spacious 3D obstacle arena! Snap tubes, traps, and props across 5 vertical levels, save custom tracks, and run your hamster from Start to Finish.',
+    outdoor: false,
+    alwaysUnlocked: true,
+    isGym: true,
+    defaultWallpaper: 'wp_oat_linen',
+    defaultFloor: 'fl_warm_oak',
+    defaultWallArt: 'art_sun_hills',
+    starterLayout: [],
+  },
 };
 
 export function isValidRoomId(value: unknown): value is RoomId {
@@ -91,8 +107,13 @@ export function isValidRoomId(value: unknown): value is RoomId {
     value === 'bedroom' ||
     value === 'kitchen' ||
     value === 'playground' ||
-    value === 'classroom'
+    value === 'classroom' ||
+    value === 'gym'
   );
+}
+
+export function canTravelToRoom(target: RoomId, unlockedRooms: readonly RoomId[]): boolean {
+  return Boolean(ROOM_SPECS[target]?.alwaysUnlocked) || unlockedRooms.includes(target);
 }
 
 /**
@@ -199,19 +220,36 @@ export function advanceRoomProgress(
  * (or seeds its starter layout on first visit). Clears ignoredFloorFood on travel.
  */
 export function travelToRoom(save: GameSaveData, target: RoomId): GameSaveData {
-  if (target === save.currentRoom || !save.unlockedRooms.includes(target)) {
+  if (target === save.currentRoom || !canTravelToRoom(target, save.unlockedRooms)) {
     return save;
   }
 
-  const stashedCurrent: RoomLayout = {
-    placedItems: save.placedItems.map((p) => ({ ...p })),
-    activeWallpaper: save.activeWallpaper,
-    activeFloor: save.activeFloor,
-    activeWallArt: save.activeWallArt,
+  const nextLayouts: Partial<Record<RoomId, RoomLayout>> = {
+    ...save.roomLayouts,
   };
 
-  const existingTarget = save.roomLayouts[target];
+  // Only stash cozy rooms (never overwrite with empty Gym placedItems)
+  if (!ROOM_SPECS[save.currentRoom].isGym) {
+    nextLayouts[save.currentRoom] = {
+      placedItems: save.placedItems.map((p) => ({ ...p })),
+      activeWallpaper: save.activeWallpaper,
+      activeFloor: save.activeFloor,
+      activeWallArt: save.activeWallArt,
+    };
+  }
+
   const spec = ROOM_SPECS[target];
+  if (spec.isGym) {
+    return {
+      ...save,
+      currentRoom: target,
+      placedItems: [],
+      ignoredFloorFood: [],
+      roomLayouts: nextLayouts,
+    };
+  }
+
+  const existingTarget = save.roomLayouts[target];
   const targetLayout: RoomLayout = existingTarget
     ? {
         placedItems: existingTarget.placedItems.map((p) => ({ ...p })),
@@ -226,10 +264,6 @@ export function travelToRoom(save: GameSaveData, target: RoomId): GameSaveData {
         activeWallArt: spec.defaultWallArt,
       };
 
-  const nextLayouts: Partial<Record<RoomId, RoomLayout>> = {
-    ...save.roomLayouts,
-    [save.currentRoom]: stashedCurrent,
-  };
   delete nextLayouts[target];
 
   const nextWallpapers = save.ownedWallpapers.includes(targetLayout.activeWallpaper)

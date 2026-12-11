@@ -34,7 +34,7 @@ export type HamsterMood =
   | 'thirsty'
   | 'sleepy';
 
-export type RoomId = 'bedroom' | 'kitchen' | 'playground' | 'classroom';
+export type RoomId = 'bedroom' | 'kitchen' | 'playground' | 'classroom' | 'gym';
 
 export interface RoomLayout {
   placedItems: PlacedItem[];
@@ -193,7 +193,62 @@ export interface SandBathOverlayState {
 
 export type CameraMode = 'room' | 'hamster' | 'wheel' | 'hug';
 
-export type InteractionMode = 'care' | 'decorate' | 'wheel_game' | 'forage_game' | 'hug';
+export type InteractionMode =
+  | 'care'
+  | 'decorate'
+  | 'wheel_game'
+  | 'forage_game'
+  | 'hug'
+  | 'gym_build'
+  | 'gym_run';
+
+export type GymPieceCategory = 'core' | 'tube' | 'trap' | 'prop';
+
+export type GymPieceId =
+  | 'start_gate'
+  | 'finish_arch'
+  | 'tube_straight'
+  | 'tube_corner'
+  | 'tube_vertical'
+  | 'tube_elbow_up'
+  | 'tube_elbow_top'
+  | 'tube_ramp_up'
+  | 'trap_booster'
+  | 'trap_mud'
+  | 'trap_bounce'
+  | 'trap_spinner'
+  | 'prop_pillar'
+  | 'prop_hoop'
+  | 'prop_banner';
+
+export type GymTrackEffect = 'none' | 'boost' | 'slow' | 'bounce' | 'spin' | 'hoop';
+
+export interface GymTrackPiece {
+  id: string;
+  pieceId: GymPieceId;
+  x: number; // 0..9
+  y: number; // 0..4
+  z: number; // 0..9
+  rotation: 0 | 90 | 180 | 270;
+}
+
+export interface SavedGymTrack {
+  id: string;
+  name: string;
+  pieces: GymTrackPiece[];
+  updatedAtMs: number;
+  bestTimeSec?: number;
+}
+
+export interface GymRunState {
+  active: boolean;
+  elapsedSec: number;
+  progress: number; // 0..1
+  activeEffect: GymTrackEffect;
+  finished: boolean;
+  coinsEarned: number;
+  isNewBest: boolean;
+}
 
 export type WheelOverspeedPhase = 'none' | 'rolling' | 'thrown';
 
@@ -278,6 +333,9 @@ export interface GameSaveData {
   unlockedRooms: RoomId[];
   daysInNewestRoom: number;
   roomLayouts: Partial<Record<RoomId, RoomLayout>>;
+  gymActiveTrack: GymTrackPiece[];
+  gymSavedTracks: SavedGymTrack[];
+  gymActiveSavedTrackId: string | null;
 }
 
 export interface FloatingToast {
