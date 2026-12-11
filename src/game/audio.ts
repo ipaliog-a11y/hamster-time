@@ -7,6 +7,34 @@ class CozyAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
   private lastChirpTime = 0;
+  private noiseBufferCache = new Map<string, AudioBuffer>();
+
+  private getNoiseBuffer(
+    ctx: AudioContext,
+    key: string,
+    durationSec: number,
+    envelope: 'sine' | 'decay15' | 'decay24'
+  ): AudioBuffer {
+    const cacheKey = `${key}_${ctx.sampleRate}`;
+    const existing = this.noiseBufferCache.get(cacheKey);
+    if (existing) return existing;
+
+    const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      const t = i / bufferSize;
+      const env =
+        envelope === 'sine'
+          ? Math.sin(t * Math.PI)
+          : envelope === 'decay15'
+            ? Math.pow(1 - t, 1.5)
+            : Math.pow(1 - t, 2.4);
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    this.noiseBufferCache.set(cacheKey, buffer);
+    return buffer;
+  }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
@@ -117,13 +145,7 @@ class CozyAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const bufferSize = Math.floor(ctx.sampleRate * 0.06);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const env = Math.sin((i / bufferSize) * Math.PI);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
+    const buffer = this.getNoiseBuffer(ctx, 'nibble', 0.06, 'sine');
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -304,13 +326,7 @@ class CozyAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const bufferSize = Math.floor(ctx.sampleRate * 0.09);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const env = Math.sin((i / bufferSize) * Math.PI);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
+    const buffer = this.getNoiseBuffer(ctx, 'groom', 0.09, 'sine');
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -387,13 +403,7 @@ class CozyAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const bufferSize = Math.floor(ctx.sampleRate * 0.16);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const env = Math.sin((i / bufferSize) * Math.PI);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
+    const buffer = this.getNoiseBuffer(ctx, 'sand_roll', 0.16, 'sine');
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -421,13 +431,7 @@ class CozyAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const bufferSize = Math.floor(ctx.sampleRate * 0.045);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      const env = Math.pow(1 - i / bufferSize, 1.5);
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
+    const buffer = this.getNoiseBuffer(ctx, 'gnaw', 0.045, 'decay15');
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -565,13 +569,7 @@ class CozyAudioEngine {
     ];
 
     for (const c of clicks) {
-      const bufferSize = Math.floor(ctx.sampleRate * c.dur);
-      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < bufferSize; i++) {
-        const env = Math.pow(1 - i / bufferSize, 2.4);
-        data[i] = (Math.random() * 2 - 1) * env;
-      }
+      const buffer = this.getNoiseBuffer(ctx, `shutter_${c.dur}`, c.dur, 'decay24');
 
       const src = ctx.createBufferSource();
       src.buffer = buffer;

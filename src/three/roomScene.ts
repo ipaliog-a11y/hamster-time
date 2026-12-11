@@ -41,12 +41,14 @@ import {
   CameraMode,
   DayDurationMinutes,
   FoodBowlOverlayState,
+  GraphicsQualitySetting,
   HamsterBreedId,
   HamsterStats,
   IgnoredFloorFood,
   InteractionMode,
   LightingSettings,
   PlacedItem,
+  QualityTier,
   SandBathOverlayState,
   SicknessPhase,
   StoredHouseFood,
@@ -61,6 +63,14 @@ import {
   buildTreatMesh,
 } from './furnitureModels';
 import { HamsterPose, ProceduralHamster } from './hamsterModel';
+import {
+  AdaptiveFpsMonitor,
+  QualityProfile,
+  classifyHardwareTier,
+  getQualityProfile,
+  probeHardwareSignals,
+  resolveQualityTier,
+} from './performance';
 import {
   createFloorTextures,
   createSoftShadowTexture,
@@ -130,6 +140,11 @@ export interface RoomEngineCallbacks {
   onTimeOfDayLabel: (label: string, isNight: boolean) => void;
   onAmbulanceDeparted?: () => void;
   onWebGLFallback?: () => void;
+  onQualityTierChanged?: (
+    activeTier: QualityTier,
+    detectedTier: QualityTier,
+    autoDowngraded: boolean
+  ) => void;
 }
 
 interface ForageSpawn {
@@ -160,6 +175,7 @@ interface ActiveTreat {
 
 interface Particle {
   mesh: THREE.Mesh;
+  mat: THREE.MeshBasicMaterial;
   vel: THREE.Vector3;
   age: number;
   maxAge: number;
@@ -223,25 +239,17 @@ const _colB = new THREE.Color();
 const _mouse = new THREE.Vector2();
 const _floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
-function detectSoftwareGl(): boolean {
-  try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param));
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return true;
-  }
-}
-
 export class HamsterRoomEngine {
   private container: HTMLElement;
   private callbacks: RoomEngineCallbacks;
   private isSoftwareGl: boolean;
+  private graphicsQuality: GraphicsQualitySetting = 'auto';
+  private detectedTier: QualityTier = 'high';
+  private qualityProfile!: QualityProfile;
+  private fpsMonitor!: AdaptiveFpsMonitor;
+  private lastRenderTimeMs = 0;
+  private shadowFrameCounter = 0;
+  private wheelParticleTimer = 0;
   private renderer!: THREE.WebGLRenderer;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
@@ -444,17 +452,25 @@ export class HamsterRoomEngine {
 
   // Dynamic Placed Furniture & Toys
   private placedMap = new Map<string, PlacedSceneObject>();
+  private placedByRole = new Map<string, PlacedSceneObject>();
+  private placedHitBoxes: THREE.Mesh[] = [];
   private placedItemsList: PlacedItem[] = [];
   private propAabbs: WorldAabb[] = [];
   private furnitureGroup = new THREE.Group();
 
-  // Active Tossed Physics Treats & Particles
+  // Active Tossed Physics Treats & Pooled Particles
   private activeTreats: ActiveTreat[] = [];
   private nextTreatSeq = 1;
   private particles: Particle[] = [];
+  private particlePool: Particle[] = [];
   private heartGeo!: THREE.ShapeGeometry;
   private crumbGeo!: THREE.DodecahedronGeometry;
   private dropGeo!: THREE.SphereGeometry;
+  private tapRingGeo!: THREE.RingGeometry;
+  private lastWaterOverlayKey = '';
+  private lastFoodOverlayKey = '';
+  private lastBedOverlayKey = '';
+  private lastSandBathOverlayKey = '';
 
   // Phase 4: Hug Mode Hand-Feeding, Floor Tap Ripples & Scatter-Feed Scent Hunt
   private hugTreat: {
@@ -514,12 +530,20 @@ export class HamsterRoomEngine {
     initialPlaced: PlacedItem[],
     callbacks: RoomEngineCallbacks,
     initialFloor = 'fl_warm_oak',
-    initialWallArt = 'art_sun_hills'
+    initialWallArt = 'art_sun_hills',
+    initialGraphicsQuality: GraphicsQualitySetting = 'auto'
   ) {
     this.container = container;
     this.callbacks = callbacks;
     this.breedId = initialBreed;
-    this.isSoftwareGl = detectSoftwareGl();
+    this.graphicsQuality = initialGraphicsQuality;
+
+    const hwSignals = probeHardwareSignals();
+    this.isSoftwareGl = hwSignals.isSoftwareGl;
+    this.detectedTier = classifyHardwareTier(hwSignals);
+    const activeTier = resolveQualityTier(initialGraphicsQuality, this.detectedTier);
+    this.qualityProfile = getQualityProfile(activeTier, this.isSoftwareGl);
+    this.fpsMonitor = new AdaptiveFpsMonitor(activeTier);
 
     try {
       this.initRenderer();
@@ -537,7 +561,8 @@ export class HamsterRoomEngine {
       initialBreed,
       this.maxAnisotropy,
       this.shadowTex,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.qualityProfile
     );
     this.hamster.root.position.copy(this.hamsterPos);
     this.hamster.root.rotation.y = this.hamsterYaw;
@@ -553,9 +578,15 @@ export class HamsterRoomEngine {
     this.bindEvents();
     this.onResize();
 
-    if (!this.isSoftwareGl) {
+    if (!this.isSoftwareGl && this.qualityProfile.tier !== 'low') {
       this.renderer.compile(this.scene, this.camera);
     }
+
+    this.callbacks.onQualityTierChanged?.(
+      this.qualityProfile.tier,
+      this.detectedTier,
+      false
+    );
 
     this.clock.start();
     this.tick();
@@ -563,18 +594,25 @@ export class HamsterRoomEngine {
 
   private initRenderer(): void {
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: this.qualityProfile.antialias,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.92;
     this.renderer.setPixelRatio(
-      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2)
+      Math.min(window.devicePixelRatio || 1, this.qualityProfile.maxPixelRatio)
     );
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.renderer.shadowMap.enabled = this.qualityProfile.shadowsEnabled;
+    this.renderer.shadowMap.type = this.qualityProfile.softShadows
+      ? THREE.PCFSoftShadowMap
+      : THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = this.qualityProfile.shadowUpdateInterval <= 1;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.maxAnisotropy = Math.min(
+      this.qualityProfile.maxAnisotropy,
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
 
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -603,14 +641,16 @@ export class HamsterRoomEngine {
     this.scene.background = new THREE.Color('#E8E1D5');
     this.scene.fog = new THREE.FogExp2('#E8E1D5', 0.018);
 
-    // Studio environment reflections (scaled dynamically by sky brightness!)
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const roomEnv = new RoomEnvironment();
-    this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
-    this.scene.environment = this.envRenderTarget.texture;
-    this.scene.environmentIntensity = 0.95;
-    roomEnv.dispose();
-    pmrem.dispose();
+    // Studio environment reflections (skipped on low tier to save shader & IBL cost)
+    if (this.qualityProfile.tier !== 'low') {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+      this.scene.environment = this.envRenderTarget.texture;
+      this.scene.environmentIntensity = 0.95;
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
 
     const width = this.container.clientWidth || window.innerWidth;
     const height = this.container.clientHeight || window.innerHeight;
@@ -632,9 +672,9 @@ export class HamsterRoomEngine {
     // 1. Primary Directional Sun / Moon light shining through the mullioned window
     this.sunLight = new THREE.DirectionalLight('#FFF1DA', 2.4);
     this.sunLight.position.set(-5.8, 7.2, 3.6);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.castShadow = this.qualityProfile.shadowsEnabled;
+    this.sunLight.shadow.mapSize.width = this.qualityProfile.sunShadowMapSize;
+    this.sunLight.shadow.mapSize.height = this.qualityProfile.sunShadowMapSize;
     this.sunLight.shadow.camera.near = 1;
     this.sunLight.shadow.camera.far = 22;
     const d = 5.4;
@@ -644,7 +684,7 @@ export class HamsterRoomEngine {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0005;
     this.sunLight.shadow.normalBias = 0.025;
-    this.sunLight.shadow.radius = 3;
+    this.sunLight.shadow.radius = this.qualityProfile.softShadows ? 3 : 1.5;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -652,22 +692,28 @@ export class HamsterRoomEngine {
     this.windowBounceLight = new THREE.SpotLight('#D6ECFF', 3.4, 14, Math.PI / 2.2, 0.85, 1.35);
     this.windowBounceLight.position.set(-3.1, 2.05, 0.0);
     this.windowBounceLight.target.position.set(1.2, 0.15, 0.25);
+    this.windowBounceLight.visible = this.qualityProfile.useSecondaryFillLights;
     this.scene.add(this.windowBounceLight);
     this.scene.add(this.windowBounceLight.target);
 
     // 3. Sky/Ground HemisphereLight fill
-    this.hemiLight = new THREE.HemisphereLight('#DCEBFF', '#B08968', 0.78);
+    this.hemiLight = new THREE.HemisphereLight(
+      '#DCEBFF',
+      '#B08968',
+      this.qualityProfile.tier === 'low' ? 0.98 : 0.78
+    );
     this.scene.add(this.hemiLight);
 
     // 4. Subtle front-right fill so dark fur never loses shape
     this.rimLight = new THREE.DirectionalLight('#E8F0FF', 0.35);
     this.rimLight.position.set(5.5, 4.5, 6.0);
+    this.rimLight.visible = this.qualityProfile.useSecondaryFillLights;
     this.scene.add(this.rimLight);
 
-    // 5. Controllable Warm Room Ceiling Light (casts soft real object shadows on hardware GPU)
+    // 5. Controllable Warm Room Ceiling Light (casts soft real object shadows on high tier)
     this.ceilingLight = new THREE.PointLight('#FFE2B8', 0, 13.5, 1.3);
     this.ceilingLight.position.set(0.15, 3.25, 0.15);
-    if (!this.isSoftwareGl) {
+    if (this.qualityProfile.shadowsEnabled && this.qualityProfile.interiorLightShadows) {
       this.ceilingLight.castShadow = true;
       this.ceilingLight.shadow.mapSize.width = 1024;
       this.ceilingLight.shadow.mapSize.height = 1024;
@@ -721,20 +767,22 @@ export class HamsterRoomEngine {
     const floorStyle = floorItem?.floorStyle ?? 'warm_oak';
     const { map: floorMap, bumpMap: floorBump } = createFloorTextures(
       floorStyle,
-      this.maxAnisotropy
+      this.maxAnisotropy,
+      this.qualityProfile.textureScale,
+      this.qualityProfile.enableFloorBump
     );
     this.currentFloorMap = floorMap;
     this.currentFloorBump = floorBump;
     this.floorMat = new THREE.MeshStandardMaterial({
       map: floorMap,
       bumpMap: floorBump,
-      bumpScale: 0.014,
+      bumpScale: floorBump ? 0.014 : 0,
       roughness: floorStyle === 'terracotta_tile' || floorStyle === 'tatami_weave' ? 0.84 : 0.66,
       metalness: 0.02,
     });
     const floor = new THREE.Mesh(new THREE.BoxGeometry(floorSize, 0.24, floorSize), this.floorMat);
     floor.position.set(0, -0.12, 0);
-    floor.receiveShadow = true;
+    floor.receiveShadow = this.qualityProfile.shadowsEnabled;
     roomGroup.add(floor);
 
     const plinthMat = new THREE.MeshStandardMaterial({ color: '#6E4D36', roughness: 0.72 });
@@ -743,12 +791,16 @@ export class HamsterRoomEngine {
       plinthMat
     );
     plinth.position.set(-0.08, -0.34, -0.08);
-    plinth.receiveShadow = true;
+    plinth.receiveShadow = this.qualityProfile.shadowsEnabled;
     roomGroup.add(plinth);
 
     const wpItem = CATALOG_BY_ID[initialWallpaperId];
     const wpStyle = wpItem?.wallpaperStyle ?? 'oat_linen';
-    this.currentWallpaperTex = createWallpaperTexture(wpStyle, this.maxAnisotropy);
+    this.currentWallpaperTex = createWallpaperTexture(
+      wpStyle,
+      this.maxAnisotropy,
+      this.qualityProfile.textureScale
+    );
     this.wallMat = new THREE.MeshStandardMaterial({
       map: this.currentWallpaperTex,
       roughness: 0.9,
@@ -896,7 +948,11 @@ export class HamsterRoomEngine {
 
     const artItem = CATALOG_BY_ID[initialWallArtId];
     const artStyle = artItem?.wallArtStyle ?? 'sun_hills';
-    this.currentWallArtTex = createWallArtTexture(artStyle, this.maxAnisotropy);
+    this.currentWallArtTex = createWallArtTexture(
+      artStyle,
+      this.maxAnisotropy,
+      this.qualityProfile.textureScale
+    );
     this.wallArtMat = new THREE.MeshStandardMaterial({
       map: this.currentWallArtTex,
       roughness: 0.78,
@@ -917,6 +973,8 @@ export class HamsterRoomEngine {
     this.heartGeo = new THREE.ShapeGeometry(s);
     this.crumbGeo = new THREE.DodecahedronGeometry(0.028, 0);
     this.dropGeo = new THREE.SphereGeometry(0.03, 8, 8);
+    this.tapRingGeo = new THREE.RingGeometry(0.11, 0.18, 24);
+    this.tapRingGeo.rotateX(-Math.PI / 2);
   }
 
   private initGridOverlay(): void {
@@ -965,7 +1023,11 @@ export class HamsterRoomEngine {
   public setWallpaper(wallpaperId: string): void {
     const item = CATALOG_BY_ID[wallpaperId];
     if (!item?.wallpaperStyle || !this.wallMat) return;
-    const nextTex = createWallpaperTexture(item.wallpaperStyle, this.maxAnisotropy);
+    const nextTex = createWallpaperTexture(
+      item.wallpaperStyle,
+      this.maxAnisotropy,
+      this.qualityProfile.textureScale
+    );
     this.currentWallpaperTex?.dispose();
     this.currentWallpaperTex = nextTex;
     this.wallMat.map = nextTex;
@@ -975,13 +1037,19 @@ export class HamsterRoomEngine {
   public setFloor(floorId: string): void {
     const item = CATALOG_BY_ID[floorId];
     if (!item?.floorStyle || !this.floorMat) return;
-    const { map, bumpMap } = createFloorTextures(item.floorStyle, this.maxAnisotropy);
+    const { map, bumpMap } = createFloorTextures(
+      item.floorStyle,
+      this.maxAnisotropy,
+      this.qualityProfile.textureScale,
+      this.qualityProfile.enableFloorBump
+    );
     this.currentFloorMap?.dispose();
     this.currentFloorBump?.dispose();
     this.currentFloorMap = map;
     this.currentFloorBump = bumpMap;
     this.floorMat.map = map;
     this.floorMat.bumpMap = bumpMap;
+    this.floorMat.bumpScale = bumpMap ? 0.014 : 0;
     this.floorMat.roughness =
       item.floorStyle === 'terracotta_tile' || item.floorStyle === 'tatami_weave' ? 0.84 : 0.66;
     this.floorMat.needsUpdate = true;
@@ -990,11 +1058,97 @@ export class HamsterRoomEngine {
   public setWallArt(wallArtId: string): void {
     const item = CATALOG_BY_ID[wallArtId];
     if (!item?.wallArtStyle || !this.wallArtMat) return;
-    const nextTex = createWallArtTexture(item.wallArtStyle, this.maxAnisotropy);
+    const nextTex = createWallArtTexture(
+      item.wallArtStyle,
+      this.maxAnisotropy,
+      this.qualityProfile.textureScale
+    );
     this.currentWallArtTex?.dispose();
     this.currentWallArtTex = nextTex;
     this.wallArtMat.map = nextTex;
     this.wallArtMat.needsUpdate = true;
+  }
+
+  public getQualityInfo(): { activeTier: QualityTier; detectedTier: QualityTier } {
+    return { activeTier: this.qualityProfile.tier, detectedTier: this.detectedTier };
+  }
+
+  public setGraphicsQuality(setting: GraphicsQualitySetting): void {
+    this.graphicsQuality = setting;
+    const targetTier = resolveQualityTier(setting, this.detectedTier);
+    this.fpsMonitor.reset(targetTier);
+    if (targetTier !== this.qualityProfile.tier) {
+      this.applyQualityTier(targetTier, false);
+    }
+  }
+
+  private applyQualityTier(tier: QualityTier, autoDowngraded: boolean): void {
+    this.qualityProfile = getQualityProfile(tier, this.isSoftwareGl);
+    if (!this.renderer || this.disposed) return;
+
+    this.renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, this.qualityProfile.maxPixelRatio)
+    );
+    this.renderer.shadowMap.enabled = this.qualityProfile.shadowsEnabled;
+    this.renderer.shadowMap.type = this.qualityProfile.softShadows
+      ? THREE.PCFSoftShadowMap
+      : THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = this.qualityProfile.shadowUpdateInterval <= 1;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.maxAnisotropy = Math.min(
+      this.qualityProfile.maxAnisotropy,
+      this.renderer.capabilities.getMaxAnisotropy()
+    );
+
+    if (this.sunLight) {
+      this.sunLight.castShadow = this.qualityProfile.shadowsEnabled;
+      this.sunLight.shadow.radius = this.qualityProfile.softShadows ? 3 : 1.5;
+    }
+    if (this.ceilingLight) {
+      this.ceilingLight.castShadow =
+        this.qualityProfile.shadowsEnabled && this.qualityProfile.interiorLightShadows;
+    }
+    if (this.windowBounceLight) {
+      this.windowBounceLight.visible = this.qualityProfile.useSecondaryFillLights;
+    }
+    if (this.rimLight) {
+      this.rimLight.visible = this.qualityProfile.useSecondaryFillLights;
+    }
+    if (this.hemiLight) {
+      this.hemiLight.intensity = this.qualityProfile.tier === 'low' ? 0.98 : 0.78;
+    }
+
+    for (const entry of this.placedMap.values()) {
+      if (entry.build.lampSpot) {
+        entry.build.lampSpot.castShadow =
+          this.qualityProfile.shadowsEnabled && this.qualityProfile.interiorLightShadows;
+      }
+    }
+
+    // Rebuild hamster so fur shell count, comb-map size, and shader complexity match the new tier
+    if (this.hamster) {
+      const prevPos = this.hamster.root.position.clone();
+      const prevRotY = this.hamster.root.rotation.y;
+      this.scene.remove(this.hamster.root);
+      this.hamster.dispose();
+      this.hamster = new ProceduralHamster(
+        this.breedId,
+        this.maxAnisotropy,
+        this.shadowTex,
+        this.isSoftwareGl,
+        this.qualityProfile
+      );
+      this.hamster.root.position.copy(prevPos);
+      this.hamster.root.rotation.y = prevRotY;
+      this.scene.add(this.hamster.root);
+    }
+
+    this.onResize();
+    this.callbacks.onQualityTierChanged?.(
+      this.qualityProfile.tier,
+      this.detectedTier,
+      autoDowngraded
+    );
   }
 
   public setTimeMode(mode: TimeMode): void {
@@ -1270,7 +1424,8 @@ export class HamsterRoomEngine {
           this.shadowTex,
           this.maxAnisotropy,
           this.isSoftwareGl,
-          item.variantId
+          item.variantId,
+          this.qualityProfile
         );
         build.group.position.set(center.x, 0, center.z);
         build.group.rotation.y = THREE.MathUtils.degToRad(item.rotation);
@@ -1295,7 +1450,11 @@ export class HamsterRoomEngine {
         build.group.add(hitBox);
 
         this.furnitureGroup.add(build.group);
-        if (build.lampSpot && !this.isSoftwareGl) {
+        if (
+          build.lampSpot &&
+          this.qualityProfile.shadowsEnabled &&
+          this.qualityProfile.interiorLightShadows
+        ) {
           build.lampSpot.castShadow = true;
           build.lampSpot.shadow.mapSize.width = 512;
           build.lampSpot.shadow.mapSize.height = 512;
@@ -1336,7 +1495,17 @@ export class HamsterRoomEngine {
         }
       }
     }
-    this.propAabbs = Array.from(this.placedMap.values()).map((entry) => entry.aabb);
+    this.propAabbs = [];
+    this.placedHitBoxes = [];
+    this.placedByRole.clear();
+    for (const entry of this.placedMap.values()) {
+      this.propAabbs.push(entry.aabb);
+      this.placedHitBoxes.push(entry.hitBox);
+      const role = CATALOG_BY_ID[entry.data.itemId]?.interactiveRole;
+      if (role && !this.placedByRole.has(role)) {
+        this.placedByRole.set(role, entry);
+      }
+    }
     if (meerkatFocus) {
       this.triggerMeerkatAlert(meerkatFocus, 1.8);
     }
@@ -1849,13 +2018,17 @@ export class HamsterRoomEngine {
   public setWheelGameSpeed(speed0to100: number): void {
     this.currentWheelSpeed = THREE.MathUtils.clamp(speed0to100, 0, 100);
     if (speed0to100 > 55 && this.wheelWipeoutPhase === 'none') {
-      this.spawnParticles(
-        this.hamsterPos.x,
-        this.hamsterPos.y + 0.55,
-        this.hamsterPos.z,
-        'sparkle',
-        2
-      );
+      const now = performance.now();
+      if (now - this.wheelParticleTimer >= 140) {
+        this.wheelParticleTimer = now;
+        this.spawnParticles(
+          this.hamsterPos.x,
+          this.hamsterPos.y + 0.55,
+          this.hamsterPos.z,
+          'sparkle',
+          2
+        );
+      }
     }
   }
 
@@ -2184,11 +2357,7 @@ export class HamsterRoomEngine {
   // ==================== INTERNALS ====================
 
   private findPlacedByRole(role: string): PlacedSceneObject | null {
-    for (const entry of this.placedMap.values()) {
-      const cat = CATALOG_BY_ID[entry.data.itemId];
-      if (cat?.interactiveRole === role) return entry;
-    }
-    return null;
+    return this.placedByRole.get(role) ?? null;
   }
 
   private clearGhost(): void {
@@ -2207,7 +2376,8 @@ export class HamsterRoomEngine {
       this.shadowTex,
       this.maxAnisotropy,
       this.isSoftwareGl,
-      variantId
+      variantId,
+      this.qualityProfile
     );
     build.group.userData.isGhost = true;
     build.group.traverse((obj) => {
@@ -2511,7 +2681,7 @@ export class HamsterRoomEngine {
       }
 
       // Check for press on water tank / food bowl (long-press to fill), bed (long-press to clean), or lamp (long-press to cycle intensity)
-      const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
+      const hitBoxes = this.placedHitBoxes;
       const itemHits = this.raycaster.intersectObjects(hitBoxes, false);
       if (itemHits.length > 0) {
         const role = itemHits[0].object.userData.interactiveRole as string;
@@ -2613,7 +2783,10 @@ export class HamsterRoomEngine {
     }
 
     const now = performance.now();
-    const minInterval = this.interactionMode === 'hug' ? 16 : 28;
+    const minInterval =
+      this.interactionMode === 'hug'
+        ? this.qualityProfile.hoverRaycastIntervalMs
+        : Math.max(28, this.qualityProfile.hoverRaycastIntervalMs);
     if (now - this.lastHoverCheck < minInterval) return;
     this.lastHoverCheck = now;
 
@@ -2678,7 +2851,7 @@ export class HamsterRoomEngine {
           return;
         }
       }
-      const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
+      const hitBoxes = this.placedHitBoxes;
       const itemHits = this.raycaster.intersectObjects(hitBoxes, false);
       if (itemHits.length > 0) {
         const role = itemHits[0].object.userData.interactiveRole;
@@ -2689,7 +2862,7 @@ export class HamsterRoomEngine {
       }
       this.renderer.domElement.style.cursor = 'default';
     } else if (this.interactionMode === 'decorate') {
-      const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
+      const hitBoxes = this.placedHitBoxes;
       const itemHits = this.raycaster.intersectObjects(hitBoxes, false);
       this.renderer.domElement.style.cursor = itemHits.length > 0 ? 'pointer' : 'default';
     }
@@ -2795,7 +2968,7 @@ export class HamsterRoomEngine {
 
     this.updatePointerNDC(e);
     this.raycaster.setFromCamera(_mouse, this.camera);
-    const hitBoxes = Array.from(this.placedMap.values()).map((o) => o.hitBox);
+    const hitBoxes = this.placedHitBoxes;
     const hits = this.raycaster.intersectObjects(hitBoxes, false);
 
     if (this.interactionMode === 'decorate' && !this.placingItemId) {
@@ -3107,7 +3280,14 @@ export class HamsterRoomEngine {
     kind: Particle['kind'],
     count: number
   ): void {
-    for (let i = 0; i < count; i++) {
+    const scaledCount =
+      count <= 0
+        ? 0
+        : Math.max(1, Math.round(count * this.qualityProfile.particleSpawnScale));
+
+    for (let i = 0; i < scaledCount; i++) {
+      if (this.particles.length >= this.qualityProfile.maxParticles) break;
+
       let geo: THREE.BufferGeometry = this.crumbGeo;
       let color = '#E39B4F';
       let startScale = 1.0;
@@ -3130,13 +3310,26 @@ export class HamsterRoomEngine {
         startScale = 0.9;
       }
 
-      const mat = new THREE.MeshBasicMaterial({
-        color,
-        transparent: true,
-        opacity: 0.95,
-        side: THREE.DoubleSide,
-      });
-      const mesh = new THREE.Mesh(geo, mat);
+      const pooled = this.particlePool.pop();
+      let mesh: THREE.Mesh;
+      let mat: THREE.MeshBasicMaterial;
+      if (pooled) {
+        mesh = pooled.mesh;
+        mat = pooled.mat;
+        mesh.geometry = geo;
+        mat.color.set(color);
+        mat.opacity = 0.95;
+        mesh.visible = true;
+      } else {
+        mat = new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.95,
+          side: THREE.DoubleSide,
+        });
+        mesh = new THREE.Mesh(geo, mat);
+      }
+
       mesh.position.set(
         x + (Math.random() - 0.5) * 0.14,
         y,
@@ -3145,24 +3338,29 @@ export class HamsterRoomEngine {
       mesh.scale.setScalar(startScale);
       this.scene.add(mesh);
 
-      this.particles.push({
+      const particle = pooled ?? {
         mesh,
-        vel: new THREE.Vector3(
-          (Math.random() - 0.5) * (kind === 'crumb' ? 1.4 : 0.35),
-          kind === 'crumb' ? 1.1 + Math.random() * 0.6 : 0.62 + Math.random() * 0.28,
-          (Math.random() - 0.5) * (kind === 'crumb' ? 1.4 : 0.35)
-        ),
+        mat,
+        vel: new THREE.Vector3(),
         age: 0,
-        maxAge: kind === 'crumb' ? 0.65 : 1.05,
-        startScale,
+        maxAge: 1,
+        startScale: 1,
         kind,
-      });
+      };
+      particle.vel.set(
+        (Math.random() - 0.5) * (kind === 'crumb' ? 1.4 : 0.35),
+        kind === 'crumb' ? 1.1 + Math.random() * 0.6 : 0.62 + Math.random() * 0.28,
+        (Math.random() - 0.5) * (kind === 'crumb' ? 1.4 : 0.35)
+      );
+      particle.age = 0;
+      particle.maxAge = kind === 'crumb' ? 0.65 : 1.05;
+      particle.startScale = startScale;
+      particle.kind = kind;
+      this.particles.push(particle);
     }
   }
 
   private spawnFloorTapRing(x: number, z: number): void {
-    const geo = new THREE.RingGeometry(0.11, 0.18, 24);
-    geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
       color: '#F2C14E',
       transparent: true,
@@ -3170,7 +3368,7 @@ export class HamsterRoomEngine {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.tapRingGeo, mat);
     mesh.position.set(x, 0.025, z);
     mesh.scale.setScalar(0.45);
     this.scene.add(mesh);
@@ -3183,7 +3381,6 @@ export class HamsterRoomEngine {
       r.age += dt;
       if (r.age >= r.maxAge) {
         this.scene.remove(r.mesh);
-        r.mesh.geometry.dispose();
         r.mat.dispose();
         this.floorTapRings.splice(i, 1);
         continue;
@@ -5374,18 +5571,23 @@ export class HamsterRoomEngine {
       p.age += dt;
       if (p.age >= p.maxAge) {
         this.scene.remove(p.mesh);
-        (p.mesh.material as THREE.Material).dispose();
+        p.mesh.visible = false;
         this.particles.splice(i, 1);
+        if (this.particlePool.length < 64) {
+          this.particlePool.push(p);
+        } else {
+          p.mat.dispose();
+        }
         continue;
       }
       if (p.kind === 'crumb') {
         p.vel.y -= 5.2 * dt;
       }
       p.mesh.position.addScaledVector(p.vel, dt);
-      p.mesh.lookAt(this.camera.position);
+      p.mesh.quaternion.copy(this.camera.quaternion);
       const t = p.age / p.maxAge;
       const fade = 1 - t;
-      (p.mesh.material as THREE.MeshBasicMaterial).opacity = fade;
+      p.mat.opacity = fade;
       p.mesh.scale.setScalar(p.startScale * (0.65 + Math.sin(t * Math.PI) * 0.55));
     }
   }
@@ -5575,14 +5777,19 @@ export class HamsterRoomEngine {
     this.lastWaterOverlayEmit = now;
 
     const water = this.findPlacedByRole('water');
+    const level = Math.round(this.waterTankLevel);
     if (!water || this.interactionMode === 'hug' || this.interactionMode === 'wheel_game') {
-      this.callbacks.onWaterTankOverlay({
-        visible: false,
-        x: 0,
-        y: 0,
-        level: Math.round(this.waterTankLevel),
-        filling: false,
-      });
+      const key = `0|0|0|${level}|0`;
+      if (key !== this.lastWaterOverlayKey) {
+        this.lastWaterOverlayKey = key;
+        this.callbacks.onWaterTankOverlay({
+          visible: false,
+          x: 0,
+          y: 0,
+          level,
+          filling: false,
+        });
+      }
       return;
     }
 
@@ -5591,17 +5798,21 @@ export class HamsterRoomEngine {
     _v1.project(this.camera);
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const sx = (_v1.x * 0.5 + 0.5) * w;
-    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const sx = Math.round((_v1.x * 0.5 + 0.5) * w);
+    const sy = Math.round((-_v1.y * 0.5 + 0.5) * h);
     const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
-
-    this.callbacks.onWaterTankOverlay({
-      visible,
-      x: sx,
-      y: sy,
-      level: Math.round(this.waterTankLevel),
-      filling: Boolean(this.longPressTarget?.role === 'water' && this.longPressTarget.fired),
-    });
+    const filling = Boolean(this.longPressTarget?.role === 'water' && this.longPressTarget.fired);
+    const key = `${visible ? 1 : 0}|${sx}|${sy}|${level}|${filling ? 1 : 0}`;
+    if (key !== this.lastWaterOverlayKey) {
+      this.lastWaterOverlayKey = key;
+      this.callbacks.onWaterTankOverlay({
+        visible,
+        x: sx,
+        y: sy,
+        level,
+        filling,
+      });
+    }
   }
 
   private emitFoodBowlOverlay(): void {
@@ -5611,14 +5822,19 @@ export class HamsterRoomEngine {
     this.lastFoodOverlayEmit = now;
 
     const bowl = this.findPlacedByRole('food');
+    const level = Math.round(this.foodBowlLevel);
     if (!bowl || this.interactionMode === 'hug' || this.interactionMode === 'wheel_game') {
-      this.callbacks.onFoodBowlOverlay({
-        visible: false,
-        x: 0,
-        y: 0,
-        level: Math.round(this.foodBowlLevel),
-        filling: false,
-      });
+      const key = `0|0|0|${level}|0`;
+      if (key !== this.lastFoodOverlayKey) {
+        this.lastFoodOverlayKey = key;
+        this.callbacks.onFoodBowlOverlay({
+          visible: false,
+          x: 0,
+          y: 0,
+          level,
+          filling: false,
+        });
+      }
       return;
     }
 
@@ -5627,17 +5843,21 @@ export class HamsterRoomEngine {
     _v1.project(this.camera);
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const sx = (_v1.x * 0.5 + 0.5) * w;
-    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const sx = Math.round((_v1.x * 0.5 + 0.5) * w);
+    const sy = Math.round((-_v1.y * 0.5 + 0.5) * h);
     const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
-
-    this.callbacks.onFoodBowlOverlay({
-      visible,
-      x: sx,
-      y: sy,
-      level: Math.round(this.foodBowlLevel),
-      filling: Boolean(this.longPressTarget?.role === 'food' && this.longPressTarget.fired),
-    });
+    const filling = Boolean(this.longPressTarget?.role === 'food' && this.longPressTarget.fired);
+    const key = `${visible ? 1 : 0}|${sx}|${sy}|${level}|${filling ? 1 : 0}`;
+    if (key !== this.lastFoodOverlayKey) {
+      this.lastFoodOverlayKey = key;
+      this.callbacks.onFoodBowlOverlay({
+        visible,
+        x: sx,
+        y: sy,
+        level,
+        filling,
+      });
+    }
   }
 
   private emitBedOverlay(): void {
@@ -5648,19 +5868,24 @@ export class HamsterRoomEngine {
 
     const bed = this.findPlacedByRole('bed');
     const cleaning = Boolean(this.longPressTarget?.role === 'bed' && this.longPressTarget.fired);
+    const dirtiness = Math.round(this.bedDirtiness);
     if (
       !bed ||
       this.interactionMode === 'hug' ||
       this.interactionMode === 'wheel_game' ||
       (this.bedDirtiness < 20 && !cleaning)
     ) {
-      this.callbacks.onBedOverlay({
-        visible: false,
-        x: 0,
-        y: 0,
-        dirtiness: Math.round(this.bedDirtiness),
-        cleaning: false,
-      });
+      const key = `0|0|0|${dirtiness}|0`;
+      if (key !== this.lastBedOverlayKey) {
+        this.lastBedOverlayKey = key;
+        this.callbacks.onBedOverlay({
+          visible: false,
+          x: 0,
+          y: 0,
+          dirtiness,
+          cleaning: false,
+        });
+      }
       return;
     }
 
@@ -5669,17 +5894,20 @@ export class HamsterRoomEngine {
     _v1.project(this.camera);
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const sx = (_v1.x * 0.5 + 0.5) * w;
-    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const sx = Math.round((_v1.x * 0.5 + 0.5) * w);
+    const sy = Math.round((-_v1.y * 0.5 + 0.5) * h);
     const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
-
-    this.callbacks.onBedOverlay({
-      visible,
-      x: sx,
-      y: sy,
-      dirtiness: Math.round(this.bedDirtiness),
-      cleaning,
-    });
+    const key = `${visible ? 1 : 0}|${sx}|${sy}|${dirtiness}|${cleaning ? 1 : 0}`;
+    if (key !== this.lastBedOverlayKey) {
+      this.lastBedOverlayKey = key;
+      this.callbacks.onBedOverlay({
+        visible,
+        x: sx,
+        y: sy,
+        dirtiness,
+        cleaning,
+      });
+    }
   }
 
   private emitSandBathOverlay(): void {
@@ -5690,19 +5918,24 @@ export class HamsterRoomEngine {
 
     const bath = this.findPlacedByRole('sand_bath');
     const sifting = Boolean(this.longPressTarget?.role === 'sand_bath' && this.longPressTarget.fired);
+    const dirtiness = Math.round(this.sandBathDirtiness);
     if (
       !bath ||
       this.interactionMode === 'hug' ||
       this.interactionMode === 'wheel_game' ||
       (this.sandBathDirtiness < 20 && !sifting)
     ) {
-      this.callbacks.onSandBathOverlay({
-        visible: false,
-        x: 0,
-        y: 0,
-        dirtiness: Math.round(this.sandBathDirtiness),
-        sifting: false,
-      });
+      const key = `0|0|0|${dirtiness}|0`;
+      if (key !== this.lastSandBathOverlayKey) {
+        this.lastSandBathOverlayKey = key;
+        this.callbacks.onSandBathOverlay({
+          visible: false,
+          x: 0,
+          y: 0,
+          dirtiness,
+          sifting: false,
+        });
+      }
       return;
     }
 
@@ -5711,22 +5944,51 @@ export class HamsterRoomEngine {
     _v1.project(this.camera);
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const sx = (_v1.x * 0.5 + 0.5) * w;
-    const sy = (-_v1.y * 0.5 + 0.5) * h;
+    const sx = Math.round((_v1.x * 0.5 + 0.5) * w);
+    const sy = Math.round((-_v1.y * 0.5 + 0.5) * h);
     const visible = _v1.z < 1 && sx > 16 && sx < w - 16 && sy > 16 && sy < h - 16;
-
-    this.callbacks.onSandBathOverlay({
-      visible,
-      x: sx,
-      y: sy,
-      dirtiness: Math.round(this.sandBathDirtiness),
-      sifting,
-    });
+    const key = `${visible ? 1 : 0}|${sx}|${sy}|${dirtiness}|${sifting ? 1 : 0}`;
+    if (key !== this.lastSandBathOverlayKey) {
+      this.lastSandBathOverlayKey = key;
+      this.callbacks.onSandBathOverlay({
+        visible,
+        x: sx,
+        y: sy,
+        dirtiness,
+        sifting,
+      });
+    }
   }
 
   private tick = (): void => {
     if (this.disposed) return;
-    const dt = Math.min(this.clock.getDelta(), 0.08);
+
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.clock.getDelta();
+      this.frameId = requestAnimationFrame(this.tick);
+      return;
+    }
+
+    const nowMs = performance.now();
+    const targetFps = this.qualityProfile.targetFps;
+    if (targetFps > 0 && this.lastRenderTimeMs > 0) {
+      const minFrameMs = 1000 / targetFps;
+      if (nowMs - this.lastRenderTimeMs < minFrameMs * 0.92) {
+        this.frameId = requestAnimationFrame(this.tick);
+        return;
+      }
+    }
+    this.lastRenderTimeMs = nowMs;
+
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(rawDt, 0.08);
+
+    if (this.graphicsQuality === 'auto') {
+      const downgraded = this.fpsMonitor.recordFrame(rawDt);
+      if (downgraded) {
+        this.applyQualityTier(downgraded, true);
+      }
+    }
 
     this.updateLongPress(dt);
     this.updateDayNightCycle(dt);
@@ -5743,6 +6005,14 @@ export class HamsterRoomEngine {
     this.emitFoodBowlOverlay();
     this.emitBedOverlay();
     this.emitSandBathOverlay();
+
+    if (this.qualityProfile.shadowsEnabled && this.qualityProfile.shadowUpdateInterval > 1) {
+      this.shadowFrameCounter += 1;
+      if (this.shadowFrameCounter >= this.qualityProfile.shadowUpdateInterval) {
+        this.shadowFrameCounter = 0;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
 
     this.renderer.render(this.scene, this.camera);
 
@@ -5826,12 +6096,22 @@ export class HamsterRoomEngine {
     this.heartGeo?.dispose();
     this.crumbGeo?.dispose();
     this.dropGeo?.dispose();
+    this.tapRingGeo?.dispose();
+
+    for (const p of this.particles) {
+      this.scene.remove(p.mesh);
+      p.mat.dispose();
+    }
+    this.particles = [];
+    for (const p of this.particlePool) {
+      p.mat.dispose();
+    }
+    this.particlePool = [];
 
     this.clearHugTreat();
     this.clearScatterMorsels();
     for (const r of this.floorTapRings) {
       this.scene.remove(r.mesh);
-      r.mesh.geometry.dispose();
       r.mat.dispose();
     }
     this.floorTapRings = [];
@@ -5843,6 +6123,8 @@ export class HamsterRoomEngine {
       this.disposeObject3D(entry.build.group);
     }
     this.placedMap.clear();
+    this.placedByRole.clear();
+    this.placedHitBoxes = [];
 
     if (this.renderer) {
       this.renderer.dispose();

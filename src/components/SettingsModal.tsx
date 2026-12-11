@@ -1,16 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CalendarDays, Clock, RotateCcw, Sparkles, Music, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
-import { DayDurationMinutes } from '../game/types';
+import { CalendarDays, Clock, Gauge, RotateCcw, Sparkles, Music, SkipForward, Volume2, VolumeX, X } from 'lucide-react';
+import { DayDurationMinutes, GraphicsQualitySetting, QualityTier } from '../game/types';
 import { cozyAudio } from '../game/audio';
 
 interface SettingsModalProps {
   playtimeDays: number;
   dayDurationMinutes: DayDurationMinutes;
+  graphicsQuality?: GraphicsQualitySetting;
+  activeQualityTier?: QualityTier;
+  detectedQualityTier?: QualityTier;
   autoCare: boolean;
   muted: boolean;
   storedFoodCount: number;
   doctorVisits?: number;
   onChangeDayDuration: (minutes: DayDurationMinutes) => void;
+  onChangeGraphicsQuality?: (quality: GraphicsQualitySetting) => void;
   onToggleAutoCare: () => void;
   onToggleMute: () => void;
   onResetGame: () => void;
@@ -18,15 +22,25 @@ interface SettingsModalProps {
 }
 
 const SPEED_STOPS: DayDurationMinutes[] = [2, 5, 10];
+const QUALITY_OPTIONS: Array<{ value: GraphicsQualitySetting; label: string }> = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'low', label: 'Low' },
+  { value: 'medium', label: 'Med' },
+  { value: 'high', label: 'High' },
+];
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   playtimeDays,
   dayDurationMinutes,
+  graphicsQuality = 'auto',
+  activeQualityTier = 'high',
+  detectedQualityTier = 'high',
   autoCare,
   muted,
   storedFoodCount,
   doctorVisits = 0,
   onChangeDayDuration,
+  onChangeGraphicsQuality,
   onToggleAutoCare,
   onToggleMute,
   onResetGame,
@@ -123,6 +137,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <span>10 min (Slow)</span>
           </div>
         </div>
+
+        {/* Graphics Quality */}
+        {onChangeGraphicsQuality && (
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-semibold text-[#5C493C] flex items-center gap-1.5">
+                <Gauge className="w-3.5 h-3.5 text-[#C97A2B]" aria-hidden="true" />
+                Graphics Quality
+              </span>
+              <span className="font-mono-num text-[11px] font-semibold text-[#8C5A16] capitalize">
+                {graphicsQuality === 'auto'
+                  ? `Auto (${activeQualityTier}${activeQualityTier !== detectedQualityTier ? ` · hw ${detectedQualityTier}` : ''})`
+                  : activeQualityTier}
+              </span>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5" role="group" aria-label="Graphics Quality">
+              {QUALITY_OPTIONS.map((opt) => {
+                const selected = graphicsQuality === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onChangeGraphicsQuality(opt.value)}
+                    className={`py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                      selected
+                        ? 'bg-[#2C221E] text-[#FAF7F2]'
+                        : 'bg-[#EFE8DC] text-[#5B493D] hover:bg-[#E5DBCB]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Quick Toggles */}
         <div className="mt-4 space-y-2.5">

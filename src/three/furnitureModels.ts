@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CATALOG_BY_ID, getItemVariant } from '../game/catalog';
 import { attachNormalizedGltfProp, KAYKIT_PROP_SPECS } from './gltfPropLoader';
 import { createRectCarpetTexture, createWovenRugTexture } from './textures';
+import { getQualityProfile, QualityProfile } from './performance';
 
 export interface FurnitureBuildResult {
   group: THREE.Group;
@@ -73,8 +74,11 @@ export function buildFurnitureModel(
   shadowTex: THREE.CanvasTexture,
   maxAnisotropy: number,
   isSoftwareGl: boolean,
-  variantId?: string
+  variantId?: string,
+  qualityProfile?: QualityProfile
 ): FurnitureBuildResult {
+  const profile =
+    qualityProfile ?? getQualityProfile(isSoftwareGl ? 'low' : 'high', isSoftwareGl);
   const group = new THREE.Group();
   group.name = `Item_${itemId}`;
   const result: FurnitureBuildResult = { group };
@@ -283,7 +287,13 @@ export function buildFurnitureModel(
           ? variant.pattern
           : 'diamond';
 
-      const carpetTex = createRectCarpetTexture(primary, secondary, pat, maxAnisotropy);
+      const carpetTex = createRectCarpetTexture(
+        primary,
+        secondary,
+        pat,
+        maxAnisotropy,
+        profile.textureScale
+      );
       const carpetMat = new THREE.MeshStandardMaterial({
         map: carpetTex,
         roughness: 0.96,
@@ -927,30 +937,45 @@ export function buildFurnitureModel(
       holder.position.set(0, 0.54, 0.04);
       group.add(holder);
 
-      // Glass water bottle (respects software WebGL fallback for transmission)
-      const glassMat = new THREE.MeshPhysicalMaterial({
-        color: '#DFF3FA',
-        roughness: 0.08,
-        metalness: 0.0,
-        transmission: isSoftwareGl ? 0 : 0.82,
-        transparent: true,
-        opacity: isSoftwareGl ? 0.55 : 1.0,
-        ior: 1.48,
-        thickness: 0.2,
-        clearcoat: 1.0,
-        depthWrite: false,
-      });
+      // Glass water bottle (respects QualityProfile transmission & physical material flags)
+      const useTrans = profile.usePhysicalTransmission && !isSoftwareGl;
+      const glassMat = profile.usePhysicalMaterials
+        ? new THREE.MeshPhysicalMaterial({
+            color: '#DFF3FA',
+            roughness: 0.08,
+            metalness: 0.0,
+            transmission: useTrans ? 0.82 : 0,
+            transparent: true,
+            opacity: useTrans ? 1.0 : 0.55,
+            ior: 1.48,
+            thickness: 0.2,
+            clearcoat: 1.0,
+            depthWrite: false,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: '#DFF3FA',
+            roughness: 0.12,
+            metalness: 0.0,
+            transparent: true,
+            opacity: 0.55,
+            depthWrite: false,
+          });
       const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, 0.38, 18), glassMat);
       bottle.position.set(0, 0.56, 0.04);
       bottle.renderOrder = 2;
       group.add(bottle);
 
       // Inner crisp blue water column pivoted at its bottom (y = 0.38) so scale.y tracks tank %
-      const waterMat = new THREE.MeshPhysicalMaterial({
-        color: '#6BB8D9',
-        roughness: 0.12,
-        clearcoat: 0.9,
-      });
+      const waterMat = profile.usePhysicalMaterials
+        ? new THREE.MeshPhysicalMaterial({
+            color: '#6BB8D9',
+            roughness: 0.12,
+            clearcoat: 0.9,
+          })
+        : new THREE.MeshStandardMaterial({
+            color: '#6BB8D9',
+            roughness: 0.15,
+          });
       const waterGeo = new THREE.CylinderGeometry(0.095, 0.095, 0.32, 16);
       waterGeo.translate(0, 0.16, 0);
       const waterFill = new THREE.Mesh(waterGeo, waterMat);
@@ -1109,15 +1134,16 @@ export function buildFurnitureModel(
       pointLight.position.set(0, 1.5, 0);
       group.add(pointLight);
 
-      // Realistic downward tungsten SpotLight casting a cozy warm pool onto floor & furniture
-      const spotLight = new THREE.SpotLight('#FFC374', 0.6, 8.0, Math.PI / 2.5, 0.78, 1.55);
-      spotLight.position.set(0, 1.48, 0);
-      spotLight.target.position.set(0, 0, 0);
-      group.add(spotLight);
-      group.add(spotLight.target);
-
       result.lampLight = pointLight;
-      result.lampSpot = spotLight;
+      if (profile.useSpotLampLights) {
+        // Realistic downward tungsten SpotLight casting a cozy warm pool onto floor & furniture
+        const spotLight = new THREE.SpotLight('#FFC374', 0.6, 8.0, Math.PI / 2.5, 0.78, 1.55);
+        spotLight.position.set(0, 1.48, 0);
+        spotLight.target.position.set(0, 0, 0);
+        group.add(spotLight);
+        group.add(spotLight.target);
+        result.lampSpot = spotLight;
+      }
       result.lampShadeMat = shadeMat;
       result.lampBulbMat = bulbMat;
       result.lampHaloMat = haloMat;
@@ -1714,7 +1740,9 @@ export function buildFurnitureModel(
     }
   }
 
-  enableShadows(group);
+  if (profile.shadowsEnabled) {
+    enableShadows(group);
+  }
   return result;
 }
 

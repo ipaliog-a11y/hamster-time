@@ -57,9 +57,11 @@ import {
   FoodBowlOverlayState,
   ForageGameState,
   GameSaveData,
+  GraphicsQualitySetting,
   HamsterBreedId,
   InteractionMode,
   PlacedItem,
+  QualityTier,
   SandBathOverlayState,
   TimeMode,
   WaterTankOverlayState,
@@ -109,6 +111,8 @@ export default function App() {
   const [cameraMode, setCameraMode] = useState<CameraMode>('room');
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [webglError, setWebglError] = useState(false);
+  const [activeQualityTier, setActiveQualityTier] = useState<QualityTier>('high');
+  const [detectedQualityTier, setDetectedQualityTier] = useState<QualityTier>('high');
   const [waterOverlay, setWaterOverlay] = useState<WaterTankOverlayState>({
     visible: false,
     x: 0,
@@ -740,9 +744,17 @@ export default function App() {
         onWebGLFallback: () => {
           setWebglError(true);
         },
+        onQualityTierChanged: (activeTier, detectedTier, autoDowngraded) => {
+          setActiveQualityTier(activeTier);
+          setDetectedQualityTier(detectedTier);
+          if (autoDowngraded) {
+            showToast(`Switched to ${activeTier} graphics for smoother FPS`, 'sage');
+          }
+        },
       },
       initial.activeFloor,
-      initial.activeWallArt
+      initial.activeWallArt,
+      initial.graphicsQuality
     );
 
     engine.setTimeMode(initial.timeMode);
@@ -795,6 +807,10 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setLightingSettings(save.lighting);
   }, [save.lighting]);
+
+  useEffect(() => {
+    engineRef.current?.setGraphicsQuality(save.graphicsQuality);
+  }, [save.graphicsQuality]);
 
   useEffect(() => {
     engineRef.current?.setWaterTankLevel(save.waterTankLevel);
@@ -1795,11 +1811,17 @@ export default function App() {
             <SettingsModal
               playtimeDays={save.playtimeDays}
               dayDurationMinutes={save.dayDurationMinutes}
+              graphicsQuality={save.graphicsQuality}
+              activeQualityTier={activeQualityTier}
+              detectedQualityTier={detectedQualityTier}
               autoCare={save.autoCare}
               muted={save.muted}
               storedFoodCount={save.storedHouseFood.length}
               doctorVisits={save.doctorVisits}
               onChangeDayDuration={handleChangeDayDuration}
+              onChangeGraphicsQuality={(quality: GraphicsQualitySetting) =>
+                setSave((prev) => ({ ...prev, graphicsQuality: quality }))
+              }
               onToggleAutoCare={handleToggleAutoCare}
               onToggleMute={() =>
                 setSave((prev) => ({ ...prev, muted: !prev.muted }))

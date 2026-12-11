@@ -13,6 +13,7 @@ import {
   DEFAULT_TORSO_PULL_LIMITS,
   SoftBodyPullSpring,
 } from './softBodyPull';
+import { getQualityProfile, QualityProfile } from './performance';
 
 export type HamsterPose =
   | 'idle'
@@ -203,6 +204,7 @@ export class ProceduralHamster {
   private breedId: HamsterBreedId;
   private maxAnisotropy: number;
   private isSoftwareGl: boolean;
+  private qualityProfile: QualityProfile;
   private shellCount: number;
 
   // Soft-coupled 3-segment spine hierarchy (Rump -> BodyPivot -> Chest -> Head)
@@ -226,21 +228,21 @@ export class ProceduralHamster {
   private whiskerGroup: THREE.Group;
 
   // Fur materials, coherent strand map & coupled skin+fur physics uniforms (torso, belly, head, accent)
-  private baseFurMat: THREE.MeshPhysicalMaterial;
-  private torsoSkinMat: THREE.MeshPhysicalMaterial;
-  private headSkinMat: THREE.MeshPhysicalMaterial;
-  private bellySkinMat: THREE.MeshPhysicalMaterial;
-  private torsoShellMat: THREE.MeshPhysicalMaterial;
-  private headShellMat: THREE.MeshPhysicalMaterial;
-  private bellyShellMat: THREE.MeshPhysicalMaterial;
-  private cheekShellMat: THREE.MeshPhysicalMaterial;
-  private tailShellMat: THREE.MeshPhysicalMaterial;
+  private baseFurMat: THREE.MeshStandardMaterial;
+  private torsoSkinMat: THREE.MeshStandardMaterial;
+  private headSkinMat: THREE.MeshStandardMaterial;
+  private bellySkinMat: THREE.MeshStandardMaterial;
+  private torsoShellMat: THREE.MeshStandardMaterial;
+  private headShellMat: THREE.MeshStandardMaterial;
+  private bellyShellMat: THREE.MeshStandardMaterial;
+  private cheekShellMat: THREE.MeshStandardMaterial;
+  private tailShellMat: THREE.MeshStandardMaterial;
   private torsoUniforms: FurShaderUniforms;
   private bellyUniforms: FurShaderUniforms;
   private headUniforms: FurShaderUniforms;
   private accentUniforms: FurShaderUniforms;
   private earInnerMat: THREE.MeshStandardMaterial;
-  private bellyMat: THREE.MeshPhysicalMaterial;
+  private bellyMat: THREE.MeshStandardMaterial;
   private furBumpTex: THREE.CanvasTexture;
   private furStrandTex: THREE.DataTexture;
   private torsoCombMap: FurCombMap;
@@ -309,12 +311,15 @@ export class ProceduralHamster {
     breedId: HamsterBreedId,
     maxAnisotropy: number,
     contactShadowTex: THREE.CanvasTexture,
-    isSoftwareGl = false
+    isSoftwareGl = false,
+    qualityProfile?: QualityProfile
   ) {
     this.breedId = breedId;
     this.maxAnisotropy = maxAnisotropy;
     this.isSoftwareGl = isSoftwareGl;
-    this.shellCount = isSoftwareGl ? 6 : 14;
+    this.qualityProfile =
+      qualityProfile ?? getQualityProfile(isSoftwareGl ? 'low' : 'high', isSoftwareGl);
+    this.shellCount = this.qualityProfile.furShellCount;
     const spec = HAMSTER_BREEDS[breedId];
 
     // Initialize separate 4-slot fur ruffle springs per region
@@ -358,37 +363,55 @@ export class ProceduralHamster {
     this.bodyPivot.add(this.chestGroup);
 
     // Shared fur textures & PBR materials with velvet sheen
-    this.currentCoatTex = createBreedCoatTexture(spec, maxAnisotropy);
-    this.furBumpTex = createFurBumpTexture();
-    this.furStrandTex = createCoherentFurStrandTexture(256, 137);
-    this.torsoCombMap = new FurCombMap(64);
-    this.bellyCombMap = new FurCombMap(64);
-    this.headCombMap = new FurCombMap(64);
-    this.accentCombMap = new FurCombMap(32);
+    const texScale = this.qualityProfile.textureScale;
+    this.currentCoatTex = createBreedCoatTexture(spec, maxAnisotropy, texScale);
+    this.furBumpTex = createFurBumpTexture(texScale);
+    this.furStrandTex = createCoherentFurStrandTexture(
+      this.qualityProfile.tier === 'low' ? 128 : 256,
+      137
+    );
+    const combSize = this.qualityProfile.combMapSize;
+    this.torsoCombMap = new FurCombMap(combSize);
+    this.bellyCombMap = new FurCombMap(combSize);
+    this.headCombMap = new FurCombMap(combSize);
+    this.accentCombMap = new FurCombMap(Math.max(16, Math.round(combSize * 0.5)));
 
-    const makeBaseCoatMat = () =>
-      new THREE.MeshPhysicalMaterial({
-        map: this.currentCoatTex,
-        bumpMap: this.furBumpTex,
-        bumpScale: 0.018,
-        roughness: 0.9,
-        metalness: 0.0,
-        sheen: 0.88,
-        sheenRoughness: 0.7,
-        sheenColor: new THREE.Color('#FFF5E8'),
-      });
+    const usePhysical = this.qualityProfile.usePhysicalMaterials;
+    const makeBaseCoatMat = (): THREE.MeshStandardMaterial =>
+      usePhysical
+        ? new THREE.MeshPhysicalMaterial({
+            map: this.currentCoatTex,
+            bumpMap: this.furBumpTex,
+            bumpScale: 0.018,
+            roughness: 0.9,
+            metalness: 0.0,
+            sheen: 0.88,
+            sheenRoughness: 0.7,
+            sheenColor: new THREE.Color('#FFF5E8'),
+          })
+        : new THREE.MeshStandardMaterial({
+            map: this.currentCoatTex,
+            roughness: 0.9,
+            metalness: 0.0,
+          });
 
-    const makeBaseBellyMat = () =>
-      new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(spec.bellyColor),
-        bumpMap: this.furBumpTex,
-        bumpScale: 0.014,
-        roughness: 0.92,
-        metalness: 0.0,
-        sheen: 0.72,
-        sheenRoughness: 0.78,
-        sheenColor: new THREE.Color('#FFFFFF'),
-      });
+    const makeBaseBellyMat = (): THREE.MeshStandardMaterial =>
+      usePhysical
+        ? new THREE.MeshPhysicalMaterial({
+            color: new THREE.Color(spec.bellyColor),
+            bumpMap: this.furBumpTex,
+            bumpScale: 0.014,
+            roughness: 0.92,
+            metalness: 0.0,
+            sheen: 0.72,
+            sheenRoughness: 0.78,
+            sheenColor: new THREE.Color('#FFFFFF'),
+          })
+        : new THREE.MeshStandardMaterial({
+            color: new THREE.Color(spec.bellyColor),
+            roughness: 0.92,
+            metalness: 0.0,
+          });
 
     this.baseFurMat = makeBaseCoatMat();
     this.bellyMat = makeBaseBellyMat();
@@ -466,8 +489,17 @@ export class ProceduralHamster {
     torsoShells.position.copy(torsoMesh.position);
     this.rumpGroup.add(torsoShells);
 
+    const segTier = this.qualityProfile.hamsterSegments;
+    const bellySegs: [number, number] =
+      segTier === 'low' ? [14, 10] : segTier === 'medium' ? [18, 14] : [22, 18];
+    const headSegs: [number, number] =
+      segTier === 'low' ? [18, 14] : segTier === 'medium' ? [22, 16] : [28, 22];
+    const snoutSegs: [number, number] = segTier === 'low' ? [12, 10] : [18, 14];
+    const cheekSegs: [number, number] = segTier === 'low' ? [10, 8] : [16, 14];
+    const tailSegs: [number, number] = segTier === 'low' ? [10, 8] : [14, 12];
+
     // Soft furry belly puff underneath (coupled skin + short plush shells)
-    const bellyGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.22, 22, 18), {
+    const bellyGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.22, bellySegs[0], bellySegs[1]), {
       baseLength: 0.58,
       sweepBack: 0.55,
       sweepDown: 0.15,
@@ -490,7 +522,7 @@ export class ProceduralHamster {
     this.headGroup.position.set(0, 0.31, 0.23);
     this.chestGroup.add(this.headGroup);
 
-    const headGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.205, 28, 22), {
+    const headGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.205, headSegs[0], headSegs[1]), {
       baseLength: 0.88,
       sweepBack: 0.58,
       sweepDown: 0.18,
@@ -509,25 +541,31 @@ export class ProceduralHamster {
     this.headGroup.add(headShells);
 
     // --- 3. Snout & Twitching Pink Nose ---
-    const snoutMesh = new THREE.Mesh(new THREE.SphereGeometry(0.105, 18, 14), this.bellyMat);
+    const snoutMesh = new THREE.Mesh(new THREE.SphereGeometry(0.105, snoutSegs[0], snoutSegs[1]), this.bellyMat);
     snoutMesh.scale.set(1.08, 0.84, 0.92);
     snoutMesh.position.set(0, -0.028, 0.165);
     this.headGroup.add(snoutMesh);
 
-    const noseMat = new THREE.MeshPhysicalMaterial({
-      color: '#EA8D96',
-      roughness: 0.26,
-      metalness: 0.0,
-      clearcoat: 0.7,
-      clearcoatRoughness: 0.18,
-    });
-    this.nose = new THREE.Mesh(new THREE.SphereGeometry(0.031, 14, 12), noseMat);
+    const noseMat = usePhysical
+      ? new THREE.MeshPhysicalMaterial({
+          color: '#EA8D96',
+          roughness: 0.26,
+          metalness: 0.0,
+          clearcoat: 0.7,
+          clearcoatRoughness: 0.18,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: '#EA8D96',
+          roughness: 0.26,
+          metalness: 0.0,
+        });
+    this.nose = new THREE.Mesh(new THREE.SphereGeometry(0.031, 12, 10), noseMat);
     this.nose.scale.set(1.18, 0.82, 0.85);
     this.nose.position.set(0, -0.005, 0.255);
     this.headGroup.add(this.nose);
 
     // --- 4. Independently Puffing Plush Cheek Pouches (with seamless short fur) ---
-    const cheekGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.095, 16, 14), {
+    const cheekGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.095, cheekSegs[0], cheekSegs[1]), {
       baseLength: 0.56,
       sweepBack: 0.55,
       sweepDown: 0.25,
@@ -537,14 +575,18 @@ export class ProceduralHamster {
     this.leftCheekGroup.position.set(-0.145, -0.045, 0.095);
     this.leftCheekGroup.scale.set(1.0, 0.9, 1.05);
     this.leftCheekGroup.add(new THREE.Mesh(cheekGeo, this.bellyMat));
-    this.leftCheekGroup.add(this.createInstancedFurShells(cheekGeo, this.cheekShellMat));
+    if (this.qualityProfile.accentFurShells) {
+      this.leftCheekGroup.add(this.createInstancedFurShells(cheekGeo, this.cheekShellMat));
+    }
     this.headGroup.add(this.leftCheekGroup);
 
     this.rightCheekGroup = new THREE.Group();
     this.rightCheekGroup.position.set(0.145, -0.045, 0.095);
     this.rightCheekGroup.scale.set(1.0, 0.9, 1.05);
     this.rightCheekGroup.add(new THREE.Mesh(cheekGeo, this.bellyMat));
-    this.rightCheekGroup.add(this.createInstancedFurShells(cheekGeo, this.cheekShellMat));
+    if (this.qualityProfile.accentFurShells) {
+      this.rightCheekGroup.add(this.createInstancedFurShells(cheekGeo, this.cheekShellMat));
+    }
     this.headGroup.add(this.rightCheekGroup);
 
     // --- 5. Glossy Clearcoat Eyes + Specular Catchlights + Happy Closed Arcs ---
@@ -617,7 +659,7 @@ export class ProceduralHamster {
           new THREE.Vector3(side * 0.18, yOff + 0.008 - i * 0.006, zOff + 0.025),
           new THREE.Vector3(side * 0.28, yOff - 0.018 - i * 0.008, zOff - 0.015),
         ]);
-        const wGeo = new THREE.TubeGeometry(curve, 8, 0.0032, 5, false);
+        const wGeo = new THREE.TubeGeometry(curve, segTier === 'low' ? 5 : 8, 0.0032, 5, false);
         const wMesh = new THREE.Mesh(wGeo, whiskerMat);
         this.whiskerGroup.add(wMesh);
       }
@@ -650,7 +692,7 @@ export class ProceduralHamster {
     });
 
     // --- 9. Stubby Fluffy Cotton Tail (with plush fur shells) ---
-    const tailGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.058, 14, 12), {
+    const tailGeo = bakeFurGroomingAttributes(new THREE.SphereGeometry(0.058, tailSegs[0], tailSegs[1]), {
       baseLength: 0.85,
       sweepBack: 0.35,
       sweepDown: 0.1,
@@ -662,7 +704,9 @@ export class ProceduralHamster {
     const tailCore = new THREE.Mesh(tailGeo, this.bellyMat);
     tailCore.castShadow = true;
     this.tailGroup.add(tailCore);
-    this.tailGroup.add(this.createInstancedFurShells(tailGeo, this.tailShellMat));
+    if (this.qualityProfile.accentFurShells) {
+      this.tailGroup.add(this.createInstancedFurShells(tailGeo, this.tailShellMat));
+    }
     this.rumpGroup.add(this.tailGroup);
 
     // --- 10. Simplified Invisible Hit Proxy for Care Mode Raycasting ---
@@ -713,11 +757,12 @@ export class ProceduralHamster {
    * so skin and fur always stretch and squeeze as one attached plush body.
    */
   private attachSkinPullShader(
-    mat: THREE.MeshPhysicalMaterial,
+    mat: THREE.MeshStandardMaterial,
     uniforms: SkinPullUniforms,
     cacheTag: string
   ): void {
-    mat.customProgramCacheKey = () => `hamster_skin_pull_${cacheTag}`;
+    mat.customProgramCacheKey = () =>
+      `hamster_skin_pull_${cacheTag}_${this.qualityProfile.usePhysicalMaterials ? 'phys' : 'std'}`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uPullPos = uniforms.uPullPos;
       shader.uniforms.uPullDisp = uniforms.uPullDisp;
@@ -744,20 +789,33 @@ export class ProceduralHamster {
     solidColor: string | null,
     uniforms: FurShaderUniforms,
     cacheTag: string
-  ): THREE.MeshPhysicalMaterial {
-    const mat = new THREE.MeshPhysicalMaterial({
-      map: mapTex,
-      color: solidColor ? new THREE.Color(solidColor) : new THREE.Color('#FFFFFF'),
-      alphaTest: this.isSoftwareGl ? 0.22 : 0.02,
-      alphaToCoverage: !this.isSoftwareGl,
-      transparent: false,
-      side: THREE.DoubleSide,
-      roughness: 0.94,
-      metalness: 0.0,
-      sheen: 0.96,
-      sheenRoughness: 0.58,
-      sheenColor: new THREE.Color('#FFF6EA'),
-    });
+  ): THREE.MeshStandardMaterial {
+    const useAlphaToCov = this.qualityProfile.furAlphaToCoverage;
+    const side = this.qualityProfile.furDoubleSided ? THREE.DoubleSide : THREE.FrontSide;
+    const mat = this.qualityProfile.usePhysicalMaterials
+      ? new THREE.MeshPhysicalMaterial({
+          map: mapTex,
+          color: solidColor ? new THREE.Color(solidColor) : new THREE.Color('#FFFFFF'),
+          alphaTest: useAlphaToCov ? 0.02 : 0.22,
+          alphaToCoverage: useAlphaToCov,
+          transparent: false,
+          side,
+          roughness: 0.94,
+          metalness: 0.0,
+          sheen: 0.96,
+          sheenRoughness: 0.58,
+          sheenColor: new THREE.Color('#FFF6EA'),
+        })
+      : new THREE.MeshStandardMaterial({
+          map: mapTex,
+          color: solidColor ? new THREE.Color(solidColor) : new THREE.Color('#FFFFFF'),
+          alphaTest: useAlphaToCov ? 0.02 : 0.22,
+          alphaToCoverage: useAlphaToCov,
+          transparent: false,
+          side,
+          roughness: 0.94,
+          metalness: 0.0,
+        });
     this.attachFurPhysicsShader(mat, uniforms, cacheTag);
     return mat;
   }
@@ -768,7 +826,7 @@ export class ProceduralHamster {
    */
   private createInstancedFurShells(
     sourceGeo: THREE.BufferGeometry,
-    mat: THREE.MeshPhysicalMaterial
+    mat: THREE.MeshStandardMaterial
   ): THREE.InstancedMesh {
     const instGeo = sourceGeo.clone();
     const heights = new Float32Array(this.shellCount);
@@ -787,7 +845,7 @@ export class ProceduralHamster {
   }
 
   /**
-   * Extends MeshPhysicalMaterial with coupled, strictly root-locked instanced fur physics:
+   * Extends MeshStandardMaterial/MeshPhysicalMaterial with coupled, strictly root-locked instanced fur physics:
    * 1. Deforms the base skin vertex identically via `evalSkinPull` (100% locked to body mesh).
    * 2. Extrudes shells from the deformed skin with `furOffset == 0` at root (`h = 0`).
    * 3. Projects comb-map, ruffle springs, and inertial sway strictly onto the local tangent
@@ -795,11 +853,12 @@ export class ProceduralHamster {
    *    parts and ruffles naturally without ever floating off or sinking into the body.
    */
   private attachFurPhysicsShader(
-    mat: THREE.MeshPhysicalMaterial,
+    mat: THREE.MeshStandardMaterial,
     uniforms: FurShaderUniforms,
     cacheTag: string
   ): void {
-    mat.customProgramCacheKey = () => `hamster_inst_fur_v2_${cacheTag}_${this.isSoftwareGl ? 'sw' : 'hw'}`;
+    mat.customProgramCacheKey = () =>
+      `hamster_inst_fur_v2_${cacheTag}_${this.qualityProfile.tier}_${this.isSoftwareGl ? 'sw' : 'hw'}`;
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, uniforms);
 
@@ -934,7 +993,10 @@ export class ProceduralHamster {
   private createTorsoGeometry(): THREE.BufferGeometry {
     // Sculpt from an upright SphereGeometry so v=1 sits on the dorsal back and v=0 on the belly,
     // aligning breed coat gradients (cinnamon saddle, flanks, cream belly) and fur UVs seamlessly.
-    const geo = new THREE.SphereGeometry(1, 36, 26);
+    const segTier = this.qualityProfile.hamsterSegments;
+    const torsoSegs: [number, number] =
+      segTier === 'low' ? [20, 14] : segTier === 'medium' ? [28, 20] : [36, 26];
+    const geo = new THREE.SphereGeometry(1, torsoSegs[0], torsoSegs[1]);
     const pos = geo.attributes.position as THREE.BufferAttribute;
     for (let i = 0; i < pos.count; i++) {
       const px = pos.getX(i);
@@ -952,15 +1014,21 @@ export class ProceduralHamster {
 
   private createEye(): THREE.Group {
     const g = new THREE.Group();
-    const eyeMat = new THREE.MeshPhysicalMaterial({
-      color: '#120D0B',
-      roughness: 0.05,
-      metalness: 0.0,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      reflectivity: 1.0,
-    });
-    const eyeball = new THREE.Mesh(new THREE.SphereGeometry(0.036, 16, 14), eyeMat);
+    const eyeMat = this.qualityProfile.usePhysicalMaterials
+      ? new THREE.MeshPhysicalMaterial({
+          color: '#120D0B',
+          roughness: 0.05,
+          metalness: 0.0,
+          clearcoat: 1.0,
+          clearcoatRoughness: 0.04,
+          reflectivity: 1.0,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: '#120D0B',
+          roughness: 0.08,
+          metalness: 0.1,
+        });
+    const eyeball = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 12), eyeMat);
     g.add(eyeball);
 
     const glintMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
@@ -977,12 +1045,12 @@ export class ProceduralHamster {
 
   private createEar(side: -1 | 1): THREE.Group {
     const ear = new THREE.Group();
-    const outer = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 12), this.baseFurMat);
+    const outer = new THREE.Mesh(new THREE.SphereGeometry(0.072, 14, 10), this.baseFurMat);
     outer.scale.set(0.88, 1.05, 0.42);
     outer.castShadow = true;
     ear.add(outer);
 
-    const inner = new THREE.Mesh(new THREE.SphereGeometry(0.052, 14, 10), this.earInnerMat);
+    const inner = new THREE.Mesh(new THREE.SphereGeometry(0.052, 12, 8), this.earInnerMat);
     inner.scale.set(0.82, 0.96, 0.34);
     inner.position.set(0, -0.004, 0.014);
     ear.add(inner);
@@ -995,7 +1063,11 @@ export class ProceduralHamster {
     this.breedId = breedId;
     const spec = HAMSTER_BREEDS[breedId];
 
-    const newCoat = createBreedCoatTexture(spec, this.maxAnisotropy);
+    const newCoat = createBreedCoatTexture(
+      spec,
+      this.maxAnisotropy,
+      this.qualityProfile.textureScale
+    );
     this.currentCoatTex.dispose();
     this.currentCoatTex = newCoat;
 

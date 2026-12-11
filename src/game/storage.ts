@@ -41,6 +41,7 @@ export function createDefaultSave(): GameSaveData {
       lampBrightness: 0.85,
       ceilingLightOn: false,
     },
+    graphicsQuality: 'auto',
     autoCare: false,
     muted: false,
     inventory: {
@@ -114,6 +115,13 @@ export function loadGameSave(): GameSaveData {
           ? Math.max(0, parsed.playtimeDays)
           : fallback.playtimeDays,
       dayDurationMinutes: validDayDuration,
+      graphicsQuality:
+        parsed.graphicsQuality === 'low' ||
+        parsed.graphicsQuality === 'medium' ||
+        parsed.graphicsQuality === 'high' ||
+        parsed.graphicsQuality === 'auto'
+          ? parsed.graphicsQuality
+          : 'auto',
       waterTankLevel:
         typeof parsed.waterTankLevel === 'number' && Number.isFinite(parsed.waterTankLevel)
           ? Math.max(0, Math.min(100, parsed.waterTankLevel))

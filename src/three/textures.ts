@@ -171,14 +171,17 @@ export function createCoherentFurStrandTexture(
  */
 export function createBreedCoatTexture(
   breed: HamsterBreedSpec,
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  textureScale = 1
 ): THREE.CanvasTexture {
+  const scale = THREE.MathUtils.clamp(textureScale, 0.25, 1);
   const w = 512;
   const h = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
   const rand = seededRand(breed.id === 'syrian' ? 42 : breed.id === 'winter_white' ? 77 : 99);
 
   // Base gradient: top (dorsal) -> sides -> bottom (belly)
@@ -217,8 +220,9 @@ export function createBreedCoatTexture(
   const secondary = new THREE.Color(breed.secondaryColor);
   const belly = new THREE.Color(breed.bellyColor);
   const tmp = new THREE.Color();
+  const strokeCount = Math.round(9500 * scale);
 
-  for (let i = 0; i < 9500; i++) {
+  for (let i = 0; i < strokeCount; i++) {
     const x = rand() * w;
     const y = rand() * h;
     const bellyMix = THREE.MathUtils.smoothstep(y / h, 0.45, 0.72);
@@ -241,16 +245,19 @@ export function createBreedCoatTexture(
   return tex;
 }
 
-export function createFurBumpTexture(): THREE.CanvasTexture {
+export function createFurBumpTexture(textureScale = 1): THREE.CanvasTexture {
+  const scale = THREE.MathUtils.clamp(textureScale, 0.25, 1);
   const size = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = Math.round(size * scale);
+  canvas.height = Math.round(size * scale);
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
   const rand = seededRand(314);
   ctx.fillStyle = '#808080';
   ctx.fillRect(0, 0, size, size);
-  for (let i = 0; i < 6500; i++) {
+  const strokeCount = Math.round(6500 * scale);
+  for (let i = 0; i < strokeCount; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const v = Math.floor(90 + rand() * 145);
@@ -269,20 +276,30 @@ export function createFurBumpTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-export function createOakFloorTextures(maxAnisotropy: number): {
+export function createOakFloorTextures(
+  maxAnisotropy: number,
+  textureScale = 1,
+  includeBump = true
+): {
   map: THREE.CanvasTexture;
-  bumpMap: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture | null;
 } {
+  const scale = THREE.MathUtils.clamp(textureScale, 0.25, 1);
   const size = 512;
   const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = size;
-  colorCanvas.height = size;
+  colorCanvas.width = Math.round(size * scale);
+  colorCanvas.height = Math.round(size * scale);
   const ctx = colorCanvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
 
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bctx = bumpCanvas.getContext('2d')!;
+  const bumpCanvas = includeBump ? document.createElement('canvas') : null;
+  let bctx: CanvasRenderingContext2D | null = null;
+  if (bumpCanvas) {
+    bumpCanvas.width = Math.round(size * scale);
+    bumpCanvas.height = Math.round(size * scale);
+    bctx = bumpCanvas.getContext('2d')!;
+    if (scale !== 1) bctx.scale(scale, scale);
+  }
 
   const rand = seededRand(88);
   const plankRows = 8;
@@ -290,9 +307,12 @@ export function createOakFloorTextures(maxAnisotropy: number): {
 
   ctx.fillStyle = '#C8A377';
   ctx.fillRect(0, 0, size, size);
-  bctx.fillStyle = '#909090';
-  bctx.fillRect(0, 0, size, size);
+  if (bctx) {
+    bctx.fillStyle = '#909090';
+    bctx.fillRect(0, 0, size, size);
+  }
 
+  const grainCount = Math.round(36 * scale);
   for (let r = 0; r < plankRows; r++) {
     const y = r * plankH;
     const offset = (r % 2) * (size * 0.37) + rand() * 40;
@@ -310,7 +330,7 @@ export function createOakFloorTextures(maxAnisotropy: number): {
       ctx.fillRect(x, y, plankW, plankH);
 
       // Fine wood grain streaks
-      for (let g = 0; g < 36; g++) {
+      for (let g = 0; g < grainCount; g++) {
         const gy = y + rand() * plankH;
         ctx.strokeStyle =
           rand() > 0.5 ? 'rgba(130, 88, 50, 0.14)' : 'rgba(245, 224, 192, 0.12)';
@@ -327,12 +347,14 @@ export function createOakFloorTextures(maxAnisotropy: number): {
         );
         ctx.stroke();
 
-        bctx.strokeStyle = rand() > 0.5 ? 'rgba(165,165,165,0.22)' : 'rgba(110,110,110,0.22)';
-        bctx.lineWidth = 1;
-        bctx.beginPath();
-        bctx.moveTo(x, gy);
-        bctx.lineTo(x + plankW, gy);
-        bctx.stroke();
+        if (bctx) {
+          bctx.strokeStyle = rand() > 0.5 ? 'rgba(165,165,165,0.22)' : 'rgba(110,110,110,0.22)';
+          bctx.lineWidth = 1;
+          bctx.beginPath();
+          bctx.moveTo(x, gy);
+          bctx.lineTo(x + plankW, gy);
+          bctx.stroke();
+        }
       }
 
       // Plank seams
@@ -340,9 +362,11 @@ export function createOakFloorTextures(maxAnisotropy: number): {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(x + 0.5, y + 0.5, plankW - 1, plankH - 1);
 
-      bctx.strokeStyle = '#383838';
-      bctx.lineWidth = 2;
-      bctx.strokeRect(x + 0.5, y + 0.5, plankW - 1, plankH - 1);
+      if (bctx) {
+        bctx.strokeStyle = '#383838';
+        bctx.lineWidth = 2;
+        bctx.strokeRect(x + 0.5, y + 0.5, plankW - 1, plankH - 1);
+      }
     }
   }
 
@@ -353,24 +377,30 @@ export function createOakFloorTextures(maxAnisotropy: number): {
   map.repeat.set(2, 2);
   map.anisotropy = maxAnisotropy;
 
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(2, 2);
-  bumpMap.anisotropy = maxAnisotropy;
+  let bumpMap: THREE.CanvasTexture | null = null;
+  if (bumpCanvas) {
+    bumpMap = new THREE.CanvasTexture(bumpCanvas);
+    bumpMap.wrapS = THREE.RepeatWrapping;
+    bumpMap.wrapT = THREE.RepeatWrapping;
+    bumpMap.repeat.set(2, 2);
+    bumpMap.anisotropy = maxAnisotropy;
+  }
 
   return { map, bumpMap };
 }
 
 export function createWallpaperTexture(
   style: 'oat_linen' | 'sage_stripe' | 'honey_gingham' | 'starry_dusk' | 'terracotta_arch' | 'cedar_slats',
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  textureScale = 1
 ): THREE.CanvasTexture {
+  const scale = THREE.MathUtils.clamp(textureScale, 0.25, 1);
   const size = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = Math.round(size * scale);
+  canvas.height = Math.round(size * scale);
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
   const rand = seededRand(style.length * 53);
 
   if (style === 'oat_linen') {
@@ -382,7 +412,8 @@ export function createWallpaperTexture(
       ctx.fillRect(0, i, size, 1);
       ctx.fillRect(i, 0, 1, size);
     }
-    for (let i = 0; i < 2400; i++) {
+    const speckCount = Math.round(2400 * scale);
+    for (let i = 0; i < speckCount; i++) {
       ctx.fillStyle = rand() > 0.5 ? 'rgba(255,252,245,0.22)' : 'rgba(168,144,116,0.12)';
       ctx.fillRect(rand() * size, rand() * size, 3, 2);
     }
@@ -498,22 +529,27 @@ export function createFloorTextures(
     | 'terracotta_tile'
     | 'tatami_weave'
     | 'sage_checker',
-  maxAnisotropy: number
-): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  maxAnisotropy: number,
+  textureScale = 1,
+  includeBump = true
+): { map: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture | null } {
   if (style === 'warm_oak') {
-    return createOakFloorTextures(maxAnisotropy);
+    return createOakFloorTextures(maxAnisotropy, textureScale, includeBump);
   }
 
+  const scale = THREE.MathUtils.clamp(textureScale, 0.25, 1);
   const size = 512;
   const colorCanvas = document.createElement('canvas');
-  colorCanvas.width = size;
-  colorCanvas.height = size;
+  colorCanvas.width = Math.round(size * scale);
+  colorCanvas.height = Math.round(size * scale);
   const ctx = colorCanvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
 
   const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
+  bumpCanvas.width = includeBump ? Math.round(size * scale) : 16;
+  bumpCanvas.height = includeBump ? Math.round(size * scale) : 16;
   const bctx = bumpCanvas.getContext('2d')!;
+  if (includeBump && scale !== 1) bctx.scale(scale, scale);
   const rand = seededRand(style.length * 131 + 19);
 
   if (style === 'smoked_walnut') {
@@ -672,11 +708,14 @@ export function createFloorTextures(
   map.repeat.set(style === 'tatami_weave' ? 1.5 : 2, style === 'tatami_weave' ? 1.5 : 2);
   map.anisotropy = maxAnisotropy;
 
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.copy(map.repeat);
-  bumpMap.anisotropy = maxAnisotropy;
+  let bumpMap: THREE.CanvasTexture | null = null;
+  if (includeBump) {
+    bumpMap = new THREE.CanvasTexture(bumpCanvas);
+    bumpMap.wrapS = THREE.RepeatWrapping;
+    bumpMap.wrapT = THREE.RepeatWrapping;
+    bumpMap.repeat.copy(map.repeat);
+    bumpMap.anisotropy = maxAnisotropy;
+  }
 
   return { map, bumpMap };
 }
@@ -689,14 +728,17 @@ export function createWallArtTexture(
     | 'hamster_folk'
     | 'indigo_waves'
     | 'terracotta_geo',
-  maxAnisotropy: number
+  maxAnisotropy: number,
+  textureScale = 1
 ): THREE.CanvasTexture {
+  const scale = THREE.MathUtils.clamp(textureScale, 0.25, 1);
   const w = 512;
   const h = 360;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
 
   // Archival paper mat border
   ctx.fillStyle = '#FAF5EC';
@@ -904,14 +946,17 @@ export function createRectCarpetTexture(
   primaryHex: string,
   secondaryHex: string,
   pattern: 'diamond' | 'kilim' | 'botanical' | 'plaid' = 'diamond',
-  maxAnisotropy = 4
+  maxAnisotropy = 4,
+  textureScale = 1
 ): THREE.CanvasTexture {
+  const scale = THREE.MathUtils.clamp(textureScale, 0.25, 1);
   const w = 512;
   const h = 384;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
   const ctx = canvas.getContext('2d')!;
+  if (scale !== 1) ctx.scale(scale, scale);
   const rand = seededRand(primaryHex.charCodeAt(1) * 37);
 
   ctx.fillStyle = primaryHex;

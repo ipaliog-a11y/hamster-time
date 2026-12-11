@@ -115,6 +115,20 @@ describe('storage persistence & migration', () => {
     saveGameData(save);
     expect(loadGameSave().unlockedMoments).toEqual(['liquid_pancake', 'vinyl_groove']);
   });
+
+  it('sanitizes graphicsQuality and defaults legacy/invalid values to auto', () => {
+    const store = installMockStorage();
+    const save = createDefaultSave();
+    save.graphicsQuality = 'low';
+    saveGameData(save);
+    expect(loadGameSave().graphicsQuality).toBe('low');
+
+    store.set(
+      'nibbles_and_nook_save_v1',
+      JSON.stringify({ ...save, graphicsQuality: 'ultra_invalid' })
+    );
+    expect(loadGameSave().graphicsQuality).toBe('auto');
+  });
 });
 
 

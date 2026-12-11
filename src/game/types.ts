@@ -208,6 +208,10 @@ export interface NeglectZeroDays {
   happiness: number;
 }
 
+export type GraphicsQualitySetting = 'auto' | 'low' | 'medium' | 'high';
+
+export type QualityTier = 'low' | 'medium' | 'high';
+
 export type SicknessPhase = 'none' | 'sick' | 'ambulance_pickup' | 'waiting_room';
 
 export interface GameSaveData {
@@ -237,6 +241,7 @@ export interface GameSaveData {
   activeWallArt: string;
   timeMode: TimeMode;
   lighting: LightingSettings;
+  graphicsQuality: GraphicsQualitySetting;
   autoCare: boolean;
   muted: boolean;
   inventory: Record<string, number>; // itemId -> count (treats + unplaced items)
