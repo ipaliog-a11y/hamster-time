@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { CATALOG_ITEMS, GRID_SIZE } from './catalog';
-import { computeWorldAabb, isPointInsideAnyAabb } from './hitboxes';
+import { computePlacedItemAabb, computeWorldAabb, isPointInsideAnyAabb } from './hitboxes';
 import {
   POPCORN_HOP_RADIUS,
   POPCORN_MIN_HAPPINESS,
@@ -10,11 +10,13 @@ import {
   decideFloorTapReaction,
   findNearestFloorFood,
   isFloorCallInterruptibleState,
+  isFloorSpotReachable,
   isToyRole,
   pickScatterSpots,
   registerSleepPet,
   registerToyTap,
 } from './interactions';
+import { findPath } from './pathfinding';
 
 describe('sleep petting rules', () => {
   it('never increases happiness while sleeping and wakes the hamster on the 3rd pet', () => {
@@ -121,6 +123,42 @@ describe('Phase 4 scatter-feed spot picker', () => {
       expect(Math.abs(s.z)).toBeLessThanOrEqual(limit);
       expect(isPointInsideAnyAabb(s.x, s.z, 0.1, aabbs)).toBe(false);
     }
+  });
+
+  it('never scatters treats into walled-off unreachable areas from the hamster position', () => {
+    // Build a solid wall across gridX = 4 spanning all 6 rows (gridZ = 0..5) of the 6x6 room
+    const wallProps = [0, 1, 2, 3, 4, 5]
+      .map((gz, idx) =>
+        computePlacedItemAabb({
+          instanceId: `wall_${idx}`,
+          itemId: 'hideout_bed',
+          gridX: 4,
+          gridZ: gz,
+          rotation: 0,
+        })
+      )
+      .filter((b): b is NonNullable<typeof b> => b !== null);
+
+    let seed = 101;
+    const deterministicRng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+
+    const hamsterStart = { x: -1.5, z: 0 };
+    const spots = pickScatterSpots(5, GRID_SIZE / 2, wallProps, deterministicRng, hamsterStart);
+    expect(spots.length).toBe(5);
+
+    for (const s of spots) {
+      expect(isFloorSpotReachable(hamsterStart, s, wallProps, GRID_SIZE / 2)).toBe(true);
+      const path = findPath(hamsterStart, s, wallProps, { radius: 0.27 });
+      expect(path.reachable).toBe(true);
+    }
+
+    // Verify a spot on the far side of the wall is rejected by isFloorSpotReachable
+    expect(isFloorSpotReachable(hamsterStart, { x: 2.3, z: 0 }, wallProps, GRID_SIZE / 2)).toBe(
+      false
+    );
   });
 });
 

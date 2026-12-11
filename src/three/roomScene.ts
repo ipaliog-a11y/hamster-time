@@ -475,6 +475,10 @@ export class HamsterRoomEngine {
   private scatterMunchTimer = 0;
   private scatterEatenCount = 0;
   private scatterSeq = 1;
+  private unreachableScatterMorselIds = new Set<number>();
+  private treatStuckTimer = 0;
+  private treatLastProgressDist = Infinity;
+  private treatLastTargetKey = '';
 
   // Interaction & Decorate Mode
   private interactionMode: InteractionMode = 'care';
@@ -1303,6 +1307,7 @@ export class HamsterRoomEngine {
       }
     }
     this.propAabbs = [];
+    this.unreachableScatterMorselIds.clear();
     this.placedHitBoxes = [];
     this.placedByRole.clear();
     for (const entry of this.placedMap.values()) {
@@ -1538,8 +1543,15 @@ export class HamsterRoomEngine {
   public tossTreat(treatId: string): void {
     if (this.aiState === 'hug') this.exitHugMode();
     const mesh = buildTreatMesh(treatId);
-    const targetX = (Math.random() - 0.5) * 2.2;
-    const targetZ = (Math.random() - 0.5) * 2.2;
+    const reachableSpots = pickScatterSpots(
+      1,
+      GRID_SIZE / 2,
+      this.propAabbs,
+      Math.random,
+      { x: this.hamsterPos.x, z: this.hamsterPos.z }
+    );
+    const targetX = reachableSpots[0]?.x ?? (Math.random() - 0.5) * 2.2;
+    const targetZ = reachableSpots[0]?.z ?? (Math.random() - 0.5) * 2.2;
 
     const startPos = new THREE.Vector3(targetX + 1.4, 2.5, targetZ + 1.4);
     mesh.position.copy(startPos);
@@ -1585,6 +1597,8 @@ export class HamsterRoomEngine {
     }
     if (this.aiState !== 'wheel_game' && this.aiState !== 'forage_game') {
       this.activeTreatTarget = treat;
+      this.treatStuckTimer = 0;
+      this.treatLastTargetKey = '';
       this.aiState = shouldStore ? 'to_stash_treat' : 'to_treat';
     }
   }
@@ -1611,7 +1625,13 @@ export class HamsterRoomEngine {
     }
 
     const morselCount = 4 + (Math.random() < 0.5 ? 1 : 0);
-    const spots = pickScatterSpots(morselCount, GRID_SIZE / 2, this.propAabbs);
+    const spots = pickScatterSpots(
+      morselCount,
+      GRID_SIZE / 2,
+      this.propAabbs,
+      Math.random,
+      { x: this.hamsterPos.x, z: this.hamsterPos.z }
+    );
     if (spots.length === 0) return false;
 
     const ringGeo = new THREE.RingGeometry(0.08, 0.135, 18);
@@ -1661,6 +1681,9 @@ export class HamsterRoomEngine {
     this.scatterActiveMorselId = null;
     this.scatterMunchTimer = 0;
     this.scatterEatenCount = 0;
+    this.unreachableScatterMorselIds.clear();
+    this.treatStuckTimer = 0;
+    this.treatLastTargetKey = '';
     this.hamster.resetRelaxation();
     this.hamster.applyPetImpulse(0, 0, 0.35);
     this.aiState = 'scent_hunting';
@@ -1679,6 +1702,7 @@ export class HamsterRoomEngine {
     this.scatterActiveMorselId = null;
     this.scatterMunchTimer = 0;
     this.scatterEatenCount = 0;
+    this.unreachableScatterMorselIds.clear();
   }
 
   public commandDrink(): boolean {
@@ -3483,6 +3507,19 @@ export class HamsterRoomEngine {
             this.callbacks.onFoodIgnoredOnFloor?.(treat.treatId, treat.pos.x, treat.pos.z);
             continue;
           }
+          const settleLimit = GRID_SIZE / 2 - 0.52;
+          treat.pos.x = THREE.MathUtils.clamp(treat.pos.x, -settleLimit, settleLimit);
+          treat.pos.z = THREE.MathUtils.clamp(treat.pos.z, -settleLimit, settleLimit);
+          const settledHit = resolveCircleVsAabbs(
+            treat.pos.x,
+            treat.pos.z,
+            GAME_HITBOX_SPECS.hamsterRadius + 0.05,
+            this.propAabbs
+          );
+          treat.pos.x = THREE.MathUtils.clamp(settledHit.x, -settleLimit, settleLimit);
+          treat.pos.z = THREE.MathUtils.clamp(settledHit.z, -settleLimit, settleLimit);
+          treat.mesh.position.copy(treat.pos);
+          continue;
         }
       }
       const wallLim = GRID_SIZE / 2 - 0.35;
@@ -4391,17 +4428,51 @@ export class HamsterRoomEngine {
       return;
     }
 
+    if (
+      this.activeTreatTarget &&
+      this.aiState !== 'to_treat' &&
+      this.aiState !== 'to_stash_treat' &&
+      this.aiState !== 'eating'
+    ) {
+      this.activeTreatTarget = null;
+    }
+
+    const canResumeTreatOrScatter =
+      this.aiState === 'idle' ||
+      this.aiState === 'wander' ||
+      this.aiState === 'grooming' ||
+      this.aiState === 'pancake_lounge' ||
+      this.aiState === 'stretching' ||
+      this.aiState === 'meerkat' ||
+      this.aiState === 'auto_wheel';
+
     const nextCollectibleTreat = this.activeTreats.find((t) => !t.ignored);
     if (
       !this.activeTreatTarget &&
       nextCollectibleTreat &&
-      this.aiState !== 'eating' &&
-      this.aiState !== 'sleeping' &&
-      this.aiState !== 'carry_to_house'
+      canResumeTreatOrScatter &&
+      !this.isPettingDrag &&
+      !this.isPullSqueezeDrag
     ) {
       if (this.aiState === 'auto_wheel') this.hamsterPos.y = 0;
       this.activeTreatTarget = nextCollectibleTreat;
+      this.treatStuckTimer = 0;
+      this.treatLastTargetKey = '';
       this.aiState = nextCollectibleTreat.forStorage ? 'to_stash_treat' : 'to_treat';
+    } else if (
+      this.scatterMorsels.length > 0 &&
+      this.aiState !== 'scent_hunting' &&
+      canResumeTreatOrScatter &&
+      !this.isPettingDrag &&
+      !this.isPullSqueezeDrag
+    ) {
+      if (this.aiState === 'auto_wheel') this.hamsterPos.y = 0;
+      this.aiState = 'scent_hunting';
+      this.aiTimer = Math.max(this.aiTimer, 18.0);
+      this.scatterActiveMorselId = null;
+      this.scatterMunchTimer = 0;
+      this.treatStuckTimer = 0;
+      this.treatLastTargetKey = '';
     }
 
     if (this.aiState === 'to_stash_treat' && this.activeTreatTarget) {
@@ -4413,7 +4484,21 @@ export class HamsterRoomEngine {
       const reached = this.steerTowardTarget(dt, 2.0);
       moveSpeed = 1.65;
       this.hamsterPose = 'walk';
-      if (reached && this.activeTreatTarget.settled) {
+      if (
+        !reached &&
+        this.activeTreatTarget.settled &&
+        this.updateTreatStuckCheck(
+          dt,
+          `treat:${this.activeTreatTarget.id}`,
+          this.activeTreatTarget.pos.x,
+          this.activeTreatTarget.pos.z
+        )
+      ) {
+        this.activeTreatTarget.ignored = true;
+        this.activeTreatTarget = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.2;
+      } else if (reached && this.activeTreatTarget.settled) {
         this.carryingStashTreatId = this.activeTreatTarget.treatId;
         this.scene.remove(this.activeTreatTarget.mesh);
         this.disposeObject3D(this.activeTreatTarget.mesh);
@@ -4574,7 +4659,21 @@ export class HamsterRoomEngine {
       const reached = this.steerTowardTarget(dt, 2.05);
       moveSpeed = 1.6;
       this.hamsterPose = 'walk';
-      if (reached && this.activeTreatTarget.settled) {
+      if (
+        !reached &&
+        this.activeTreatTarget.settled &&
+        this.updateTreatStuckCheck(
+          dt,
+          `treat:${this.activeTreatTarget.id}`,
+          this.activeTreatTarget.pos.x,
+          this.activeTreatTarget.pos.z
+        )
+      ) {
+        this.activeTreatTarget.ignored = true;
+        this.activeTreatTarget = null;
+        this.aiState = 'idle';
+        this.aiTimer = 1.2;
+      } else if (reached && this.activeTreatTarget.settled) {
         this.aiState = 'eating';
         this.aiTimer = 2.25;
         this.activeTreatTarget.beingEaten = true;
@@ -5235,28 +5334,55 @@ export class HamsterRoomEngine {
           }
         }
       } else {
-        // Sniff out the nearest remaining scatter morsel
-        let nearest = this.scatterMorsels[0];
-        let bestDist = Infinity;
-        for (const m of this.scatterMorsels) {
-          const d = Math.hypot(m.pos.x - this.hamsterPos.x, m.pos.z - this.hamsterPos.z);
-          if (d < bestDist) {
-            bestDist = d;
-            nearest = m;
+        // Sniff out the nearest remaining reachable scatter morsel
+        const candidates = this.scatterMorsels.filter(
+          (m) => !this.unreachableScatterMorselIds.has(m.id)
+        );
+        if (candidates.length === 0) {
+          const finishedTreatId = this.scatterTreatId ?? 'sunflower_seed';
+          const hadEaten = this.scatterEatenCount > 0;
+          this.clearScatterMorsels();
+          if (hadEaten) {
+            this.callbacks.onScatterComplete?.(finishedTreatId);
           }
-        }
-        this.aiTarget.set(nearest.pos.x, 0, nearest.pos.z);
-        const breedSpeed = getBreedBehaviorProfile(this.breedId).speedMultiplier;
-        const reached = this.steerTowardTarget(dt, 1.75 * breedSpeed);
-        moveSpeed = 1.45 * breedSpeed;
-        this.hamsterPose = 'walk';
-        if (reached && nearest.settled) {
-          this.scatterActiveMorselId = nearest.id;
-          this.scatterMunchTimer = 0.72;
-          this.nibbleSoundTimer = 0.04;
-          this.hamster.triggerCheekPuff(Math.min(1.0, 0.35 + this.scatterEatenCount * 0.15));
-          cozyAudio.playNibbleCrunch();
-          this.spawnParticles(nearest.pos.x, 0.25, nearest.pos.z, 'crumb', 2);
+          this.aiState = 'idle';
+          this.aiTimer = 1.6;
+        } else {
+          let nearest = candidates[0];
+          let bestDist = Infinity;
+          for (const m of candidates) {
+            const d = Math.hypot(m.pos.x - this.hamsterPos.x, m.pos.z - this.hamsterPos.z);
+            if (d < bestDist) {
+              bestDist = d;
+              nearest = m;
+            }
+          }
+          this.aiTarget.set(nearest.pos.x, 0, nearest.pos.z);
+          const breedSpeed = getBreedBehaviorProfile(this.breedId).speedMultiplier;
+          const reached = this.steerTowardTarget(dt, 1.75 * breedSpeed);
+          moveSpeed = 1.45 * breedSpeed;
+          this.hamsterPose = 'walk';
+          if (
+            !reached &&
+            nearest.settled &&
+            this.updateTreatStuckCheck(
+              dt,
+              `morsel:${nearest.id}`,
+              nearest.pos.x,
+              nearest.pos.z
+            )
+          ) {
+            this.unreachableScatterMorselIds.add(nearest.id);
+            this.treatStuckTimer = 0;
+            this.treatLastTargetKey = '';
+          } else if (reached && nearest.settled) {
+            this.scatterActiveMorselId = nearest.id;
+            this.scatterMunchTimer = 0.72;
+            this.nibbleSoundTimer = 0.04;
+            this.hamster.triggerCheekPuff(Math.min(1.0, 0.35 + this.scatterEatenCount * 0.15));
+            cozyAudio.playNibbleCrunch();
+            this.spawnParticles(nearest.pos.x, 0.25, nearest.pos.z, 'crumb', 2);
+          }
         }
       }
     } else if (this.aiState === 'wander') {
@@ -5344,6 +5470,34 @@ export class HamsterRoomEngine {
       }
     }
     return box;
+  }
+
+  private updateTreatStuckCheck(
+    dt: number,
+    targetKey: string,
+    targetX: number,
+    targetZ: number
+  ): boolean {
+    const dist = Math.hypot(targetX - this.hamsterPos.x, targetZ - this.hamsterPos.z);
+    if (targetKey !== this.treatLastTargetKey) {
+      this.treatLastTargetKey = targetKey;
+      this.treatLastProgressDist = dist;
+      this.treatStuckTimer = 0;
+      return false;
+    }
+    if (dist < this.treatLastProgressDist - 0.08) {
+      this.treatLastProgressDist = dist;
+      this.treatStuckTimer = 0;
+      return false;
+    }
+    if (!this.climbBox && !this.navReachable && !this.pickClimbBox(null)) {
+      this.treatStuckTimer += dt * 3.5;
+    } else if (this.navPath.length <= 1) {
+      this.treatStuckTimer += dt;
+    } else {
+      this.treatStuckTimer += dt * 0.25;
+    }
+    return this.treatStuckTimer >= 2.0;
   }
 
   private steerTowardTarget(

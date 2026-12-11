@@ -1,4 +1,5 @@
 import { GAME_HITBOX_SPECS, WorldAabb, isPointInsideAnyAabb } from './hitboxes';
+import { PathPoint, findPath } from './pathfinding';
 
 export const SLEEP_PETS_TO_WAKE = 3;
 export const TOY_TAPS_TO_PLAY = 3;
@@ -113,14 +114,37 @@ export function decideFloorTapReaction(
 }
 
 /**
- * Picks `count` walkable floor/rug spots for Scatter-Feed morsels,
- * keeping inside room bounds, avoiding all solid prop AABBs, and spacing morsels apart.
+ * Returns true if `target` is inside walkable room bounds, clear of solid props
+ * for the hamster's body radius, and reachable from `from` via pathfinding.
+ */
+export function isFloorSpotReachable(
+  from: PathPoint,
+  target: PathPoint,
+  propAabbs: readonly WorldAabb[],
+  roomHalfSize: number
+): boolean {
+  const limit = roomHalfSize - 0.52;
+  if (Math.abs(target.x) > limit || Math.abs(target.z) > limit) return false;
+  const clearance = GAME_HITBOX_SPECS.hamsterRadius + 0.08;
+  if (isPointInsideAnyAabb(target.x, target.z, clearance, propAabbs)) return false;
+  const res = findPath(from, target, propAabbs, {
+    radius: GAME_HITBOX_SPECS.hamsterRadius + 0.02,
+    limit: roomHalfSize - 0.48,
+  });
+  return res.reachable;
+}
+
+/**
+ * Picks `count` walkable, reachable floor/rug spots for Scatter-Feed morsels,
+ * keeping inside room bounds, avoiding all solid prop AABBs, verifying pathfinding
+ * reachability from `from`, and spacing morsels apart.
  */
 export function pickScatterSpots(
   count: number,
   roomHalfSize: number,
   propAabbs: readonly WorldAabb[],
-  rng: () => number = Math.random
+  rng: () => number = Math.random,
+  from: PathPoint = { x: 0, z: 0 }
 ): Array<{ x: number; z: number }> {
   const spots: Array<{ x: number; z: number }> = [];
   const margin = 0.55;
@@ -128,20 +152,25 @@ export function pickScatterSpots(
   const clearance = GAME_HITBOX_SPECS.hamsterRadius + 0.08;
   const minSpacing = 0.55;
 
-  for (let attempt = 0; attempt < count * 28 && spots.length < count; attempt++) {
+  for (let attempt = 0; attempt < count * 32 && spots.length < count; attempt++) {
     const x = (rng() - 0.5) * span;
     const z = (rng() - 0.5) * span;
     if (isPointInsideAnyAabb(x, z, clearance, propAabbs)) continue;
     const tooClose = spots.some((s) => Math.hypot(s.x - x, s.z - z) < minSpacing);
     if (tooClose) continue;
+    if (!isFloorSpotReachable(from, { x, z }, propAabbs, roomHalfSize)) continue;
     spots.push({ x, z });
   }
 
-  // Fallback pass with relaxed spacing if the room is very crowded
-  for (let attempt = 0; attempt < count * 20 && spots.length < count; attempt++) {
+  // Fallback pass with relaxed spacing if the room is crowded, still requiring full
+  // hamster clearance and reachability so morsels never land in unreachable pockets.
+  for (let attempt = 0; attempt < count * 28 && spots.length < count; attempt++) {
     const x = (rng() - 0.5) * span;
     const z = (rng() - 0.5) * span;
-    if (isPointInsideAnyAabb(x, z, GAME_HITBOX_SPECS.treatRadius + 0.05, propAabbs)) continue;
+    if (isPointInsideAnyAabb(x, z, clearance, propAabbs)) continue;
+    const tooClose = spots.some((s) => Math.hypot(s.x - x, s.z - z) < 0.22);
+    if (tooClose) continue;
+    if (!isFloorSpotReachable(from, { x, z }, propAabbs, roomHalfSize)) continue;
     spots.push({ x, z });
   }
 
